@@ -23,24 +23,25 @@ Aplicação web para estudar e acompanhar leilões de veículos no Brasil, calcu
 ## Principais funcionalidades
 
 ### 1. Coleta automática de leilões e tabela FIPE
-- **10 fontes integradas** em paralelo (`src/sources/`): **Leilo**, **Pátio Estadual São Carlos**, **Freitas**, **Detran-MG**, **Leilão Online**, **Detran-SC**, **Superbid**, **Leilões PB**, **Leilões Freire** e **Lance Certo**.
+- **11 fontes integradas** em paralelo (`src/sources/`): **Leilo**, **Pátio Estadual São Carlos**, **Freitas**, **Detran-MG**, **Leilão Online**, **Detran-SC**, **Superbid**, **Leilões PB**, **Leilões Freire**, **Lance Certo** e **Leilão Brasil** (com suporte a flag `supportsFinalPrice` para expandir o catálogo sem poluir estimativas).
 - **Casamento automático com a FIPE:** anúncios sem valor de mercado informado pela fonte são associados automaticamente à tabela FIPE oficial do mês (via dataset público *fipeX*), com reaproveitamento de correlações e ajuste manual quando necessário.
-- **Atualização de lances e desfechos:** acompanha a evolução dos lances de lotes monitorados e registra resultados automaticamente quando o leilão encerra.
+- **Coleta em 2 modos + Refresh sob demanda:** coleta completa (`full`) 3×/dia (06h17, 14h17 e 22h17 BRT), coleta expressa de lotes acompanhados (`tracked`) de hora em hora em horário comercial (seg–sex, 09h–19h BRT) e botão **"Atualizar agora"** com cooldown atômico de 3 min por anúncio.
 
-### 2. Análise financeira e decisões imutáveis
-- **Calculadora de lance máximo:** estima o maior lance viável considerando valor de venda esperado, reparos, documentação, transporte/guincho, pneus, revisão, comissão, reserva para imprevistos e margem desejada — tudo em centavos inteiros (`Cents`).
-- **Premissas padrão calibradas por condição:** preenche rascunhos automaticamente com base na FIPE, monta declarada (pequena, média, grande), taxas do anúncio e distância do pátio.
-- **Snapshots imutáveis:** ao **fixar** uma análise antes do leilão, as premissas e o limite ficam congelados. Revisões criam novas versões (`v2`, `v3`…) e o resultado final é sempre comparado com a decisão tomada antes do desfecho.
+### 2. Análise financeira v3, Pós-Arremate e Dossiê PDF
+- **Calculadora de lance máximo v3 (`FORMULA_VERSION = 3`):** estima o maior lance viável considerando valor de venda esperado, reparos, documentação, transporte/guincho, pneus, revisão, comissão, débitos/IPVA, custos de venda, impostos, reserva para imprevistos, margem desejada (por perfil operacional: *Revendedor*, *Assessor* ou *Uso próprio*) e prazo de giro (ROI total, mensal e lucro/dia) — tudo em centavos inteiros (`Cents`).
+- **Auditoria determinística de edital + Checklist de diligência:** analisa PDFs ou texto colado do edital no servidor (sem LLM pago) destacando débitos, taxas extras e prazos com citação literal, além de checklist de 7 verificações pré-lance.
+- **Snapshots imutáveis e Dossiê A4 imprimível (`/lotes/[id]/dossie`):** ao **fixar** uma análise antes do leilão, as premissas e o limite ficam congelados; qualquer lote gera um dossiê limpo pronto para impressão/PDF via `@media print`.
+- **Carteira Pós-Arremate (`/minhas-analises?vista=carteira`):** acompanha lotes arrematados da aquisição à revenda com despesas reais por categoria, P&L realizado e comparativo Previsto × Realizado.
 
-### 3. Monitores, alertas e estimativas
-- **Filtros instantâneos** por marca/modelo, faixa de preço, % da FIPE, ano, distância, categoria, combustível, quilometragem, condição declarada e origem.
-- **Monitores salvos e alertas:** qualquer busca pode virar um monitor que gera alertas automáticos sempre que novos lotes compatíveis entram no catálogo.
-- **Preço provável vs. limite estimado:** compara lotes abertos com vendas parecidas já encerradas e destaca o que cabe no limite.
+### 3. Importador Universal, API v1 e Modo "Dia de Pregão"
+- **Importador Universal (`/minhas-analises/importar`):** importa lotes por URL ou texto colado de qualquer leiloeiro brasileiro (Copart, Sodré Santoro, Freitas, Milan, Loop, VIP, Palácio e genérico) com proteção SSRF, busca automática na FIPE e criação transacional de leilão + lote + rascunho.
+- **API v1 autenticada por Bearer (`/api/v1/`):** `POST /api/v1/lots/import`, `GET /api/v1/market/evaluate` e `GET /api/v1/openapi.json` (OpenAPI 3.1.0 gerado dos schemas Zod).
+- **Modo "Dia de Pregão" + Monitores e alertas:** faixa **Encerra hoje** no Dashboard com contagem regressiva ao vivo (`tabular-nums`), link em 1 clique para o pregão e notificações nativas opt-in no navegador (`window.Notification`).
 
-### 4. Inteligência de mercado
-- **Avaliar:** faixa típica de arremate, mediana, % da FIPE e confiança estatística para um recorte de veículo.
-- **Panorama:** distribuição do % da FIPE por condição, origem (financiamento, seguradora, frota, órgão público), ranking de modelos, curva de subida de lances e **mapa interativo do Brasil** por estado.
-- **Calibração:** mede quantas análises fixadas antes do leilão acertaram a faixa real de arremate e audita a qualidade do motor de preço provável por backtest.
+### 4. Inteligência de mercado 2.0
+- **Avaliar (`/mercado`):** faixa típica de arremate, mediana, % da FIPE, confiança estatística, **taxa de venda (liquidez)**, mediana de lances e **escalada nas últimas 24h**.
+- **Panorama (`/mercado/panorama`):** distribuição do % da FIPE por condição e origem, ranking explorável de modelos, curva de subida de lances e **mapa interativo do Brasil** com sinalização transparente de **viés geográfico de fonte única**.
+- **Calibração 2.0 (`/mercado/calibracao`):** mede a precisão das análises fixadas contra arremates reais, cruza despesas/revenda reais da Carteira contra o previsto e propõe ajustes explícitos nas preferências do usuário.
 
 ---
 
@@ -54,14 +55,14 @@ src/
 ├── features/     # Módulos de negócio (actions, queries, mutations, schemas, UI)
 ├── domain/       # Regras puras de domínio (cálculo financeiro, FIPE, saúde, mercado)
 ├── server/       # Infraestrutura server-only (Prisma, Supabase Auth/Storage, coletor)
-├── sources/      # Adaptadores das 10 casas de leilão + fixtures e testes
-├── components/   # Design System próprio ("refinado e silencioso") e gráficos
+├── sources/      # Adaptadores das 11 casas de leilão + fixtures e testes
+├── components/   # Design System próprio ("Cirúrgico & Monocromático") e gráficos
 └── lib/          # Utilitários puros (formatação pt-BR, datas UTC, ActionState)
 ```
 
 - **Sem estado implícito:** dinheiro sempre em `Cents` (inteiro), taxas em *basis points* e datas em UTC (exibidas em `America/Sao_Paulo`).
 - **Segurança por padrão:** toda query e mutation exige sessão autenticada (`requireUser()`) e filtra por `ownerId`; Server Actions validam entradas com Zod.
-- **Coleta agendada:** `pg_cron` no Supabase aciona o workflow [collect.yml](.github/workflows/collect.yml) no GitHub Actions a cada 12 horas.
+- **Coleta agendada:** o workflow [collect.yml](.github/workflows/collect.yml) no GitHub Actions executa coleta completa (`full`) 3×/dia e coleta expressa de acompanhados (`tracked`) de hora em hora em horário comercial (seg–sex).
 
 ---
 
