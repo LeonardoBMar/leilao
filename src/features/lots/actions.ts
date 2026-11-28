@@ -299,10 +299,14 @@ export async function refreshLotBidAction(lotId: string): Promise<ActionState> {
         return failure(NOT_FOUND);
       case "no_listing":
         return failure("Este lote não está ligado a um anúncio do catálogo.");
+      case "already_finalized":
+        return failure("Este anúncio já tem desfecho definitivo registrado.");
       case "source_inactive":
         return failure("A fonte deste anúncio está pausada no momento.");
       case "source_unavailable":
         return failure("Adaptador da fonte não encontrado para consulta direta.");
+      case "rate_limited":
+        return failure("Muitas consultas em sequência. Aguarde um minuto para tentar novamente.");
       case "cooldown":
         return failure(result.error.message);
       case "fetch_failed":

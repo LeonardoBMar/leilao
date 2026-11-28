@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const findFirstMock = vi.fn();
+const updateManyMock = vi.fn();
+const municipalityFindUniqueMock = vi.fn();
+const markGoneMock = vi.fn();
+const recordCheckFailureMock = vi.fn();
+const saveListingMock = vi.fn();
+const loadActiveRegionsMock = vi.fn();
+const syncTrackedLotsMock = vi.fn();
+const recordTrackedResultsMock = vi.fn();
+const fetchListingMock = vi.fn();
+
+vi.mock("../db", () => ({
+  db: {
+    lot: { findFirst: (...args: unknown[]) => findFirstMock(...args) },
+    listing: { updateMany: (...args: unknown[]) => updateManyMock(...args) },
+    municipality: { findUnique: (...args: unknown[]) => municipalityFindUniqueMock(...args) },
+  },
+}));
+
+vi.mock("./store", () => ({
+  loadActiveRegions: (...args: unknown[]) => loadActiveRegionsMock(...args),
+  markGone: (...args: unknown[]) => markGoneMock(...args),
+  recordCheckFailure: (...args: unknown[]) => recordCheckFailureMock(...args),
+  saveListing: (...args: unknown[]) => saveListingMock(...args),
+}));
+
+vi.mock("./lots", () => ({
+  syncTrackedLots: (...args: unknown[]) => syncTrackedLotsMock(...args),
+  recordTrackedResults: (...args: unknown[]) => recordTrackedResultsMock(...args),
+}));
+
+vi.mock("@/sources", () => ({
+  SOURCES: [
+    {
+      id: "leilo",
+      name: "Leilo",
+      baseUrl: "https://leilo.com.br",
+      listingUrl: (id: string) => `https://leilo.com.br/lote/${id}`,
+      fetchListing: (...args: unknown[]) => fetchListingMock(...args),
+    },
+  ],
+}));
+
+import { refreshTrackedListingForOwner } from "./refresh-listing";
+
+const NOW = new Date("2026-11-28T15:00:00Z");
+const OLD_CHECK = new Date("2026-11-28T14:50:00Z");
+
+describe("refreshTrackedListingForOwner", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    municipalityFindUniqueMock.mockResolvedValue(null);
+    loadActiveRegionsMock.mockResolvedValue([]);
+    syncTrackedLotsMock.mockResolvedValue(1);
+    recordTrackedResultsMock.mockResolvedValue({ recorded: 0, failures: [] });
+  });
+
+  it("retorna not_found quando o lote não pertence ao dono", async () => {
+    findFirstMock.mockResolvedValue(null);
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-1", NOW);
+    expect(outcome).toEqual({ ok: false, error: { code: "not_found" } });
+  });
+
+  it("bloqueia anúncios já com desfecho definitivo", async () => {
+    findFirstMock.mockResolvedValue({
+      id: "lot-1",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "sold",
+        lastCheckedAt: OLD_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-2", NOW);
+    expect(outcome).toEqual({ ok: false, error: { code: "already_finalized" } });
+    expect(updateManyMock).not.toHaveBeenCalled();
+  });
+
+  it("impede race condition quando o claim atômico do cooldown retorna 0 linhas", async () => {
+    findFirstMock.mockResolvedValue({
+      id: "lot-1",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "open",
+        lastCheckedAt: OLD_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    updateManyMock.mockResolvedValue({ count: 0 });
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-3", NOW);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error.code).toBe("cooldown");
+    expect(fetchListingMock).not.toHaveBeenCalled();
+  });
+
+  it("trata markGone=false como falha de consulta em vez de encerrado", async () => {
+    findFirstMock.mockResolvedValue({
+      id: "lot-1",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "open",
+        lastCheckedAt: OLD_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    updateManyMock.mockResolvedValue({ count: 1 });
+    fetchListingMock.mockResolvedValue({ ok: false, gone: true, error: "404" });
+    markGoneMock.mockResolvedValue(false);
+
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-4", NOW);
+    expect(outcome).toEqual({ ok: false, error: { code: "fetch_failed", detail: "404" } });
+    expect(recordCheckFailureMock).toHaveBeenCalledWith("leilo", "123", NOW);
+  });
+
+  it("retorna status gone quando markGone=true", async () => {
+    findFirstMock.mockResolvedValue({
+      id: "lot-1",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "open",
+        lastCheckedAt: OLD_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    updateManyMock.mockResolvedValue({ count: 1 });
+    fetchListingMock.mockResolvedValue({ ok: false, gone: true, redirected: true, error: "301" });
+    markGoneMock.mockResolvedValue(true);
+
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-5", NOW);
+    expect(outcome).toEqual({
+      ok: true,
+      value: { currentBid: null, status: "gone", checkedAt: NOW, lotsUpdated: 0 },
+    });
+    expect(recordTrackedResultsMock).toHaveBeenCalledWith(NOW);
+  });
+});
