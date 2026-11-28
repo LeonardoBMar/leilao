@@ -14,7 +14,7 @@ export async function AuctionDaySection() {
   const endingToday: AuctionDayLotItem[] = followed
     .flatMap((lot) => {
       const endsAt = lot.listing?.endsAt ?? null;
-      if (!isEndingToday(endsAt, now) || endsAt === null) return [];
+      if (!lot.listing?.isOpen || !isEndingToday(endsAt, now) || endsAt === null) return [];
       return [
         {
           id: lot.id,

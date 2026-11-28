@@ -29,7 +29,17 @@ const alertListeners = new Set<() => void>();
 
 function subscribeAlertPref(listener: () => void): () => void {
   alertListeners.add(listener);
-  return () => alertListeners.delete(listener);
+  if (typeof window === "undefined") {
+    return () => alertListeners.delete(listener);
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === STORAGE_KEY) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    alertListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
 function emitAlertPrefChange() {
@@ -93,12 +103,18 @@ export function AuctionDayClient({
   }, [hasUrgent]);
 
   useEffect(() => {
-    if (!alertsEnabled || typeof window === "undefined" || !("Notification" in window)) return;
-    if (window.Notification.permission !== "granted") return;
+    const canNotify =
+      alertsEnabled &&
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      window.Notification.permission === "granted";
 
     const now = new Date(nowMs);
     for (const lot of lots) {
       const prev = previousBidsRef.current.has(lot.id) ? (previousBidsRef.current.get(lot.id) ?? null) : lot.currentBid;
+      previousBidsRef.current.set(lot.id, lot.currentBid);
+      if (!canNotify) continue;
+
       const alert = detectAuctionDayNotification(
         {
           id: lot.id,
@@ -110,10 +126,13 @@ export function AuctionDayClient({
         prev,
         now,
       );
-      previousBidsRef.current.set(lot.id, lot.currentBid);
       if (alert && !notifiedKeysRef.current.has(alert.key)) {
         notifiedKeysRef.current.add(alert.key);
-        new window.Notification(alert.title, { body: alert.body });
+        try {
+          new window.Notification(alert.title, { body: alert.body });
+        } catch {
+          // Alguns navegadores mobile (ex.: Android Chrome) exigem ServiceWorkerRegistration.showNotification
+        }
       }
     }
   }, [alertsEnabled, lots, nowMs]);
@@ -129,8 +148,14 @@ export function AuctionDayClient({
       emitAlertPrefChange();
       return;
     }
-    const result =
-      window.Notification.permission === "granted" ? "granted" : await window.Notification.requestPermission();
+    let result: NotificationPermission = window.Notification.permission;
+    if (result !== "granted") {
+      try {
+        result = await window.Notification.requestPermission();
+      } catch {
+        return;
+      }
+    }
     if (result === "granted") {
       try {
         window.localStorage.setItem(STORAGE_KEY, "1");
