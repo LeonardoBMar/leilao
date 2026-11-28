@@ -8,8 +8,11 @@ import { DILIGENCE_KEYS, type DiligenceKey } from "@/domain/lots/diligence";
 import { auditNoticeText } from "@/domain/lots/notice-audit";
 import { applyNoticeFeesToDraft, createDraft } from "@/features/analyses/mutations";
 import { type ActionState, failure, validationError } from "@/lib/action-state";
+import { formatBRL } from "@/lib/format";
 import { extractPdfText, MAX_PDF_BYTES } from "@/lib/pdf-text";
 import { entityId } from "@/lib/schemas";
+import { requireUser } from "@/server/auth";
+import { refreshTrackedListingForOwner } from "@/server/collector/refresh-listing";
 
 import {
   createLot,
@@ -281,6 +284,41 @@ export async function applyNoticeFeesToDraftAction(lotId: string): Promise<Actio
   revalidatePath(`/lotes/${parsedId.data}`);
   revalidatePath(`/analise/${applied.value.analysisId}`);
   redirect(`/analise/${applied.value.analysisId}`);
+}
+
+/** Atualiza sob demanda o lance do anúncio ligado a este lote, com cooldown de 3 min (D-100). */
+export async function refreshLotBidAction(lotId: string): Promise<ActionState> {
+  const user = await requireUser();
+  const parsedId = lotIdSchema.safeParse(lotId);
+  if (!parsedId.success) return failure(NOT_FOUND);
+
+  const result = await refreshTrackedListingForOwner(parsedId.data, user.id);
+  if (!result.ok) {
+    switch (result.error.code) {
+      case "not_found":
+        return failure(NOT_FOUND);
+      case "no_listing":
+        return failure("Este lote não está ligado a um anúncio do catálogo.");
+      case "source_inactive":
+        return failure("A fonte deste anúncio está pausada no momento.");
+      case "source_unavailable":
+        return failure("Adaptador da fonte não encontrado para consulta direta.");
+      case "cooldown":
+        return failure(result.error.message);
+      case "fetch_failed":
+        return failure("Não foi possível consultar a fonte agora. Tente novamente em instantes.");
+    }
+  }
+
+  revalidatePath(`/lotes/${parsedId.data}`);
+  revalidatePath("/dashboard");
+  refresh();
+
+  const bidLabel = result.value.currentBid !== null ? ` Lance atual: ${formatBRL(result.value.currentBid)}.` : "";
+  return {
+    status: "success",
+    message: result.value.status === "gone" ? "Anúncio encerrado na fonte." : `Anúncio atualizado.${bidLabel}`,
+  };
 }
 
 /** Número repetido é erro do campo, para aparecer junto do "Número do lote" (CA-02). */

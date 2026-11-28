@@ -10,6 +10,7 @@ import { toFixedLimit } from "../limit";
 import type { LotDetail } from "../types";
 import { CurrentBidForm } from "./current-bid-form";
 import { LotBidHistory } from "./lot-bid-history";
+import { RefreshLotBidButton } from "./refresh-lot-bid-button";
 
 type Tracking = NonNullable<LotDetail["tracking"]>;
 
@@ -35,11 +36,14 @@ export function BidLimitPanel({ lot, bidNote }: { lot: LotDetail; bidNote: strin
           label="Lance atual"
           note={bidNote}
           footer={
-            <CurrentBidForm
-              action={updateCurrentBidAction.bind(null, lot.id)}
-              currentBid={lot.currentBid}
-              isTracked={lot.tracking !== null}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <CurrentBidForm
+                action={updateCurrentBidAction.bind(null, lot.id)}
+                currentBid={lot.currentBid}
+                isTracked={lot.tracking !== null}
+              />
+              {lot.tracking !== null ? <RefreshLotBidButton lotId={lot.id} /> : null}
+            </div>
           }
         >
           <Money value={lot.currentBid} />
