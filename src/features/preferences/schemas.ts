@@ -62,3 +62,18 @@ export const userPreferencesInputSchema = z.object({
 export type UserPreferencesInput = z.infer<typeof userPreferencesInputSchema>;
 
 export const municipalitySearchSchema = z.string().trim().min(2).max(80);
+
+/** Entrada do assistente de onboarding em 3 passos (D-101), alinhada às faixas de `userPreferencesInputSchema`. */
+export const onboardingInputSchema = z.object({
+  municipalityIbgeCode: optionalInt(1_000_000, 9_999_999, "Selecione um município válido da lista.").transform(
+    (value) => value ?? null,
+  ),
+  radiusKm: optionalInt(
+    RADIUS_KM_MIN,
+    RADIUS_KM_MAX,
+    `Informe um raio entre ${RADIUS_KM_MIN} e ${RADIUS_KM_MAX} km.`,
+  ).transform((value) => value ?? null),
+  buyerProfile: z.enum(BUYER_PROFILES).default("reseller"),
+  desiredMarginPercent: optionalPercentBps(MARGIN_BPS_MAX, "Informe uma margem entre 0% e 90%."),
+  intent: z.enum(["finish", "create_watch"]).default("finish"),
+});

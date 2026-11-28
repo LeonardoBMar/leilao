@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowLeft, ArrowRight, Check, MapPin, Radar, SlidersHorizontal, Sparkles } from "lucide-react";
-import { useActionState, useState } from "react";
+import { type KeyboardEvent, useActionState, useState } from "react";
 
-import { Badge, Button, Card, Field, FieldDescription, FieldLabel, Input } from "@/components/ui";
+import { Badge, Button, Card, Field, FieldDescription, FieldError, FieldLabel, Input } from "@/components/ui";
 import { useActionToast } from "@/components/ui/use-action-toast";
 import type { BuyerProfile } from "@/domain/finance/defaults";
 import type { ActionState } from "@/lib/action-state";
@@ -41,6 +41,15 @@ const PROFILE_OPTIONS: readonly {
 
 const RADIUS_OPTIONS = [100, 150, 250, 400, 500] as const;
 
+type WizardStep = 1 | 2 | 3;
+
+function errorStepOf(state: ActionState): WizardStep | null {
+  if (state.status !== "error" || !state.fieldErrors) return null;
+  if (state.fieldErrors.municipalityIbgeCode || state.fieldErrors.radiusKm) return 1;
+  if (state.fieldErrors.desiredMarginPercent || state.fieldErrors.buyerProfile) return 2;
+  return null;
+}
+
 /**
  * Assistente rápido de 3 passos no 1º acesso (≤ 45s, D-101):
  * 1) Região-base (município IBGE + raio)
@@ -48,13 +57,35 @@ const RADIUS_OPTIONS = [100, 150, 250, 400, 500] as const;
  * 3) Criar 1º monitor ou concluir direto para o painel
  */
 export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [radiusKm, setRadiusKm] = useState<number>(initial.radiusKm ?? 150);
   const [profile, setProfile] = useState<BuyerProfile>(initial.buyerProfile ?? "reseller");
+  const [marginText, setMarginText] = useState<string>(
+    initial.desiredMarginRateBps !== null ? String(initial.desiredMarginRateBps / 100).replace(".", ",") : "",
+  );
   const [state, formAction, isSubmitting] = useActionState<ActionState, FormData>(completeOnboardingAction, {
     status: "idle",
   });
+  const [stepState, setStepState] = useState<{ forState: ActionState; value: WizardStep }>({
+    forState: state,
+    value: 1,
+  });
   const { isPending: isSkipping, run: runSkip } = useActionToast();
+
+  // Quando o servidor retorna erro de campo em um passo anterior, volta automaticamente para esse passo sem useEffect.
+  const step: WizardStep = stepState.forState === state ? stepState.value : (errorStepOf(state) ?? stepState.value);
+  const setStep = (next: WizardStep) => setStepState({ forState: state, value: next });
+
+  const municipalityError = state.status === "error" ? state.fieldErrors?.municipalityIbgeCode?.[0] : undefined;
+  const marginError = state.status === "error" ? state.fieldErrors?.desiredMarginPercent?.[0] : undefined;
+
+  function handleFormKeyDown(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key !== "Enter" || step >= 3) return;
+    const target = event.target;
+    if (target instanceof HTMLInputElement) {
+      event.preventDefault();
+      setStep(step === 1 ? 2 : 3);
+    }
+  }
 
   return (
     <Card variant="summary" className="grid gap-5 border-accent/30 bg-accent-subtle/20 p-5 md:p-6">
@@ -82,7 +113,7 @@ export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
         </Button>
       </div>
 
-      <form action={formAction} className="grid gap-5">
+      <form action={formAction} onKeyDown={handleFormKeyDown} className="grid gap-5">
         <input type="hidden" name="radiusKm" value={radiusKm} />
         <input type="hidden" name="buyerProfile" value={profile} />
 
@@ -95,7 +126,7 @@ export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
           <MunicipalityPicker
             initialIbgeCode={initial.municipalityIbgeCode}
             initialLabel={initial.municipalityLabel}
-            error={state.status === "error" ? state.fieldErrors?.municipalityIbgeCode?.[0] : undefined}
+            error={municipalityError}
           />
           <div className="grid gap-1.5">
             <p className="text-label font-medium text-foreground">Raio de busca a partir da sua cidade</p>
@@ -157,12 +188,12 @@ export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
               type="text"
               inputMode="decimal"
               placeholder="Deixe vazio para usar o padrão do perfil"
-              defaultValue={
-                initial.desiredMarginRateBps !== null
-                  ? String(initial.desiredMarginRateBps / 100).replace(".", ",")
-                  : ""
-              }
+              value={marginText}
+              onChange={(event) => setMarginText(event.target.value)}
+              aria-invalid={marginError ? true : undefined}
+              aria-describedby={marginError ? "onboarding-margin-error" : undefined}
             />
+            {marginError ? <FieldError id="onboarding-margin-error">{marginError}</FieldError> : null}
             <FieldDescription>
               Você pode detalhar guincho, documentação e descontos depois em Preferências.
             </FieldDescription>
@@ -194,7 +225,7 @@ export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
               variant="secondary"
               size="sm"
               disabled={isSubmitting}
-              onClick={() => setStep((current) => (current === 3 ? 2 : 1))}
+              onClick={() => setStep(step === 3 ? 2 : 1)}
             >
               <ArrowLeft aria-hidden="true" className="size-3.5" />
               Voltar
@@ -205,7 +236,7 @@ export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
 
           <div className="flex flex-wrap items-center gap-2">
             {step < 3 ? (
-              <Button type="button" size="sm" onClick={() => setStep((current) => (current === 1 ? 2 : 3))}>
+              <Button type="button" size="sm" onClick={() => setStep(step === 1 ? 2 : 3)}>
                 Continuar
                 <ArrowRight aria-hidden="true" className="size-3.5" />
               </Button>

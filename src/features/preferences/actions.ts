@@ -4,7 +4,6 @@ import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { BUYER_PROFILES } from "@/domain/finance/defaults";
 import { bps, cents } from "@/domain/money";
 import type { CalibrationPreferencePatch } from "@/domain/research/cost-calibration";
 import { type ActionState, failure, formValues, validationError } from "@/lib/action-state";
@@ -16,7 +15,7 @@ import {
   type UpsertUserPreferencesError,
 } from "./mutations";
 import { getUserPreferences } from "./queries";
-import { userPreferencesInputSchema } from "./schemas";
+import { onboardingInputSchema, userPreferencesInputSchema } from "./schemas";
 
 const UPSERT_ERRORS = {
   invalid_municipality: "Município não encontrado na base do IBGE.",
@@ -103,44 +102,9 @@ export async function applyCostCalibrationAction(patch: CalibrationPreferencePat
   return { status: "success", message: "Ajustes de calibração aplicados às suas preferências." };
 }
 
-const onboardingSchema = z.object({
-  municipalityIbgeCode: z
-    .string()
-    .optional()
-    .transform((value) => {
-      const trimmed = value?.trim() ?? "";
-      if (!trimmed) return null;
-      const parsed = Number(trimmed);
-      return Number.isInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
-    })
-    .refine((value) => value === null || !Number.isNaN(value), "Município inválido."),
-  radiusKm: z
-    .string()
-    .optional()
-    .transform((value) => {
-      const trimmed = value?.trim() ?? "";
-      if (!trimmed) return null;
-      const parsed = Number(trimmed);
-      return Number.isInteger(parsed) && parsed >= 25 && parsed <= 1000 ? parsed : Number.NaN;
-    })
-    .refine((value) => value === null || !Number.isNaN(value), "Raio deve ficar entre 25 e 1.000 km."),
-  buyerProfile: z.enum(BUYER_PROFILES).default("reseller"),
-  desiredMarginPercent: z
-    .string()
-    .optional()
-    .transform((value) => {
-      const trimmed = value?.trim().replace(",", ".") ?? "";
-      if (!trimmed) return null;
-      const parsed = Number(trimmed);
-      return Number.isFinite(parsed) && parsed >= 0 && parsed <= 80 ? bps(Math.round(parsed * 100)) : Number.NaN;
-    })
-    .refine((value) => value === null || !Number.isNaN(value), "Margem deve ficar entre 0% e 80%."),
-  intent: z.enum(["finish", "create_watch"]).default("finish"),
-});
-
 /** Salva as escolhas do onboarding de 1º acesso e marca `onboarding_completed_at` (D-101). */
 export async function completeOnboardingAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const parsed = onboardingSchema.safeParse(Object.fromEntries(formData));
+  const parsed = onboardingInputSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return validationError(parsed.error, formData);
 
   const { raw } = await getUserPreferences();
@@ -149,7 +113,7 @@ export async function completeOnboardingAction(_prev: ActionState, formData: For
     buyerProfile: data.buyerProfile,
     municipalityIbgeCode: data.municipalityIbgeCode,
     radiusKm: data.radiusKm,
-    desiredMarginRateBps: data.desiredMarginPercent === null ? null : bps(data.desiredMarginPercent),
+    desiredMarginRateBps: data.desiredMarginPercent,
     riskReserveRateBps: raw.riskReserveRateBps,
     documentationCost: raw.documentationCost,
     towBase: raw.towBase,
@@ -160,7 +124,14 @@ export async function completeOnboardingAction(_prev: ActionState, formData: For
     saleDiscountMediumBps: raw.saleDiscountMediumBps,
     saleDiscountLargeBps: raw.saleDiscountLargeBps,
   });
-  if (!result.ok) return failure(UPSERT_ERRORS[result.error], formData);
+  if (!result.ok) {
+    return {
+      status: "error",
+      message: "Revise os campos destacados.",
+      fieldErrors: { municipalityIbgeCode: [UPSERT_ERRORS[result.error]] },
+      values: formValues(formData),
+    };
+  }
 
   await markOnboardingCompleted();
   revalidateAffectedRoutes();

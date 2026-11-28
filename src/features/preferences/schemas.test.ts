@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { bps, cents } from "@/domain/money";
 
-import { municipalitySearchSchema, userPreferencesInputSchema } from "./schemas";
+import { municipalitySearchSchema, onboardingInputSchema, userPreferencesInputSchema } from "./schemas";
 
 describe("userPreferencesInputSchema", () => {
   it("campos vazios viram null para manter o padrão do sistema", () => {
@@ -112,5 +112,42 @@ describe("municipalitySearchSchema", () => {
     const ok = municipalitySearchSchema.safeParse("  Campinas  ");
     expect(ok.success).toBe(true);
     if (ok.success) expect(ok.data).toBe("Campinas");
+  });
+});
+
+describe("onboardingInputSchema", () => {
+  it("aceita valores válidos em pt-BR e converte margem para Bps", () => {
+    const parsed = onboardingInputSchema.safeParse({
+      municipalityIbgeCode: "3509502",
+      radiusKm: "250",
+      buyerProfile: "advisor",
+      desiredMarginPercent: "12,5",
+      intent: "create_watch",
+    });
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data).toEqual({
+      municipalityIbgeCode: 3509502,
+      radiusKm: 250,
+      buyerProfile: "advisor",
+      desiredMarginPercent: bps(1_250),
+      intent: "create_watch",
+    });
+  });
+
+  it("rejeita IBGE fora de 7 dígitos, raio ou margem acima do limite", () => {
+    const parsed = onboardingInputSchema.safeParse({
+      municipalityIbgeCode: "999",
+      radiusKm: "5",
+      buyerProfile: "reseller",
+      desiredMarginPercent: "95",
+      intent: "finish",
+    });
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+    const fields = parsed.error.flatten().fieldErrors;
+    expect(fields.municipalityIbgeCode).toBeDefined();
+    expect(fields.radiusKm).toBeDefined();
+    expect(fields.desiredMarginPercent).toBeDefined();
   });
 });
