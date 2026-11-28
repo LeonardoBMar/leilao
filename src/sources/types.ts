@@ -49,6 +49,12 @@ export type SourceAdapter = {
   name: string;
   baseUrl: string;
   /**
+   * Se a fonte publica preço final de venda após o encerramento (padrão `true`, D-99).
+   * Fontes com `false` seguem normalmente no catálogo (`/leiloes`) e nos monitores/alertas, mas ficam fora
+   * das estimativas de preço provável e das estatísticas do `/mercado`.
+   */
+  supportsFinalPrice?: boolean;
+  /**
    * Teto próprio de anúncios lidos por execução, abaixo do geral (`--max-visits`), para a fonte que gasta mais
    * requisições por anúncio caber no tempo do job agendado.
    */

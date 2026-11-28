@@ -75,7 +75,12 @@ export function salesWhere(
   filters: ResearchFilters,
   { category = true, condition = true, state = true, source = true, mileage = true, ratio = false }: SalesScope,
 ) {
-  const parts = [sql`l.status = 'sold'`, sql`l.final_bid_cents > 0`, sql`l.ends_at >= ${salesSince()}`];
+  const parts = [
+    sql`l.status = 'sold'`,
+    sql`l.final_bid_cents > 0`,
+    sql`l.ends_at >= ${salesSince()}`,
+    sql`EXISTS (SELECT 1 FROM sources sf WHERE sf.id = l.source_id AND sf.supports_final_price = true)`,
+  ];
   if (category) parts.push(sql`l.category = ${CATEGORY_OF_KEY[filters.category]}`);
   if (condition) {
     const level = DAMAGE_OF_CONDITION[filters.condition];

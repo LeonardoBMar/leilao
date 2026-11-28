@@ -456,11 +456,13 @@ enum VehicleOrigin {
 
 /// Site de leilão coletado. O id é a chave usada no código (ex.: "leilo").
 model Source {
-  id        String   @id @db.VarChar(40)
-  name      String
-  baseUrl   String   @map("base_url")
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                 String   @id @db.VarChar(40)
+  name               String
+  baseUrl            String   @map("base_url")
+  active             Boolean  @default(true)
+  /// Fonte publica preço final de venda após o encerramento (D-99). Fontes `false` aparecem no catálogo/alertas, mas ficam fora de estimativas e /mercado.
+  supportsFinalPrice Boolean  @default(true) @map("supports_final_price")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   listings Listing[]
   runs     CollectorRun[]

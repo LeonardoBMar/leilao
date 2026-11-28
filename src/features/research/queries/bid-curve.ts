@@ -39,8 +39,14 @@ async function loadSaleBids(saleId: string): Promise<SaleBids | null> {
   cacheLife("catalog");
   cacheTag(RESEARCH_CACHE_TAG);
   const sale = await db.listing.findFirst({
-    // Mesma base dos outros blocos: venda com lance final na janela das estimativas.
-    where: { id: saleId, status: "sold", finalBidCents: { gt: 0 }, endsAt: { gte: salesSince() } },
+    // Mesma base dos outros blocos: venda com lance final na janela das estimativas, só de fontes com preço final.
+    where: {
+      id: saleId,
+      status: "sold",
+      finalBidCents: { gt: 0 },
+      endsAt: { gte: salesSince() },
+      source: { supportsFinalPrice: true },
+    },
     select: {
       id: true,
       title: true,

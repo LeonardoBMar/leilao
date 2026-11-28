@@ -11,11 +11,12 @@ import { cents } from "@/domain/money";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 
-/** Vendas do catálogo: situação vendido e lance final positivo (base das estimativas, D-28). */
+/** Vendas do catálogo: situação vendido, lance final positivo e fonte com preço final (D-28, D-99). */
 export const soldSaleWhere = {
   status: "sold",
   finalBidCents: { gt: 0 },
   endsAt: { not: null },
+  source: { supportsFinalPrice: true },
 } satisfies Prisma.ListingWhereInput;
 
 /** Campos de uma venda para as estimativas (D-36, D-72). */

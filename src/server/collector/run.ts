@@ -284,11 +284,12 @@ async function collectSource(input: {
   let skipped = false;
   let discoveryFailed = false;
   try {
-    // A fonte se cadastra na primeira execução; depois, só lê se está ativa (pausar não exige deploy).
+    // A fonte se cadastra na primeira execução; depois, só lê se está ativa (pausar não exige deploy) e sincroniza `supportsFinalPrice` (D-99).
+    const supportsFinalPrice = source.supportsFinalPrice ?? true;
     const row = await db.source.upsert({
       where: { id: source.id },
-      create: { id: source.id, name: source.name, baseUrl: source.baseUrl },
-      update: {},
+      create: { id: source.id, name: source.name, baseUrl: source.baseUrl, supportsFinalPrice },
+      update: { supportsFinalPrice },
       select: { active: true },
     });
     skipped = !row.active;

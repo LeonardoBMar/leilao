@@ -49,8 +49,9 @@ async function loadResearchOverview(): Promise<ResearchOverview> {
     z.object({ sales: z.number().int(), fipeMatched: z.number().int(), since: z.date().nullable() }),
     sql`SELECT count(*)::int AS sales,
         count(*) FILTER (WHERE l.market_value_origin IN ('fipe_version', 'fipe_family'))::int AS "fipeMatched",
-        min(l.ends_at) AS since FROM listings l
-      WHERE l.status = 'sold' AND l.final_bid_cents > 0 AND l.ends_at >= ${salesSince()}`,
+        min(l.ends_at) AS since
+      FROM listings l JOIN sources s ON s.id = l.source_id
+      WHERE l.status = 'sold' AND l.final_bid_cents > 0 AND s.supports_final_price = true AND l.ends_at >= ${salesSince()}`,
   );
   return row ?? { sales: 0, fipeMatched: 0, since: null };
 }
