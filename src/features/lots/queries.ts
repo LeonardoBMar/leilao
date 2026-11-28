@@ -259,9 +259,11 @@ export const getFollowedLotsBase = cache(async (): Promise<FollowedLotBase[]> =>
     orderBy: [{ auction: { startsAt: "asc" } }, { lotNumber: "asc" }, { id: "asc" }],
     select: {
       ...listSelect,
+      lotUrl: true,
       listing: {
         select: {
           status: true,
+          url: true,
           endsAt: true,
           mileageKm: true,
           category: true,
@@ -275,11 +277,13 @@ export const getFollowedLotsBase = cache(async (): Promise<FollowedLotBase[]> =>
     },
   });
 
-  return rows.map(({ listing, ...row }) => ({
+  return rows.map(({ listing, lotUrl, ...row }) => ({
     ...toListItem(row),
+    lotUrl,
     listing: listing
       ? {
           isOpen: listing.status === "open",
+          url: listing.url,
           endsAt: listing.endsAt,
           mileageKm: listing.mileageKm,
           category: listing.category,

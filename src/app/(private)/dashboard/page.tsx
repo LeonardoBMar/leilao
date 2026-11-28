@@ -16,6 +16,7 @@ import { PendingItems, PendingItemsSkeleton } from "@/features/dashboard/compone
 import { RegionAuctions, RegionAuctionsSkeleton } from "@/features/dashboard/components/region-auctions";
 import { ToAnalyze, ToAnalyzeSkeleton } from "@/features/dashboard/components/to-analyze";
 import { CollectorStatusLine, CollectorStatusLineSkeleton } from "@/features/listings/components/collector-status";
+import { AuctionDaySection } from "@/features/lots/components/auction-day-panel";
 import { FollowedLots, FollowedLotsSkeleton } from "@/features/lots/components/followed-lots";
 
 export const metadata: Metadata = { title: "Início · Leilão Tracker" };
@@ -89,6 +90,14 @@ export default function DashboardPage({ searchParams }: PageProps<"/dashboard">)
             <DashboardKpis />
           </Suspense>
         </SectionErrorBoundary>
+
+        <div className="empty:hidden">
+          <SectionErrorBoundary title="Dia de Pregão indisponível">
+            <Suspense fallback={null}>
+              <AuctionDaySection />
+            </Suspense>
+          </SectionErrorBoundary>
+        </div>
       </div>
 
       <div className="@container">

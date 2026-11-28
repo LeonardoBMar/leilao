@@ -44,6 +44,7 @@ export type LotPage = { items: LotListItem[]; total: number; page: number; pageS
 /** Metadados mínimos do anúncio ligado usados para estimar o lance provável dos acompanhados (D-85). */
 export type FollowedLotListingMeta = {
   isOpen: boolean;
+  url: string;
   endsAt: Date | null;
   mileageKm: number | null;
   category: string | null;
@@ -55,6 +56,7 @@ export type FollowedLotListingMeta = {
 
 /** Lote acompanhado base (DTO compartilhado entre sidebar e dashboard, D-85). */
 export type FollowedLotBase = LotListItem & {
+  lotUrl: string | null;
   listing: FollowedLotListingMeta | null;
 };
 
