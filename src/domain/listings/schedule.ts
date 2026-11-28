@@ -8,10 +8,10 @@ export const AFTER_END_DELAY_MS = HOUR;
 /** Anúncio aberto na região de interesse: lance atualizado a cada 6 h. */
 export const OPEN_REFRESH_MS = 6 * HOUR;
 /**
- * Anúncio aberto ligado a um lote do usuário (etapa 3): revisitado a cada execução do coletor,
- * para o lance do lote se manter sozinho. Uma hora de folga cobre o atraso do disparo.
+ * Anúncio aberto ligado a um lote do usuário (etapa 3, D-100): revisitado a cada execução horária (`mode: "tracked"`).
+ * 45 min absorve o jitter de startup do GitHub Actions sem pular execuções consecutivas.
  */
-export const TRACKED_REFRESH_MS = HOUR;
+export const TRACKED_REFRESH_MS = 45 * 60 * 1000;
 /** Desfecho pendente (condicional, desconhecido ou aberto além do fim): revisita diária. */
 export const PENDING_REFRESH_MS = DAY;
 /** Passado este prazo do fim sem desfecho definitivo, para de revisitar. */

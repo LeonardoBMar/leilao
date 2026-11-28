@@ -15,11 +15,13 @@ const SOURCE_STATUS_LABELS = {
   succeeded: "ok",
   failed: "falha",
   skipped: "pausada",
+  idle: "sem acompanhados",
 } as const;
 
 function formatStepSummary(summary: CollectionSummary): string {
+  const modeLabel = summary.mode === "tracked" ? "acompanhados" : "completa";
   const lines: string[] = [
-    `## Coleta do catálogo (${summary.status === "succeeded" ? "ok" : "com falhas"})`,
+    `## Coleta ${modeLabel} do catálogo (${summary.status === "succeeded" ? "ok" : "com falhas"})`,
     "",
     "| Fonte | Status | Requisições | Na lista | Novos | Atualizados | Falhas |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: |",

@@ -2,8 +2,8 @@ const MINUTE = 60 * 1000;
 
 /** O workflow tem limite de 20 min: execução "em andamento" há mais de 30 min foi interrompida. */
 export const RUN_INTERRUPTED_AFTER_MS = 30 * MINUTE;
-/** Agendamento de 4 em 4 horas + folga para fila do GitHub: sem coleta concluída há 5 h, está atrasada. */
-export const COLLECTION_LATE_AFTER_MS = 5 * 60 * MINUTE;
+/** Agendamento `full` de 8 em 8 horas (D-100) + folga para fila do GitHub: sem coleta concluída há 10 h, está atrasada. */
+export const COLLECTION_LATE_AFTER_MS = 10 * 60 * MINUTE;
 
 export type CollectorHealth = "never" | "running" | "ok" | "late" | "failed";
 

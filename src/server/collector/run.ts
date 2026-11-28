@@ -56,8 +56,8 @@ type RunError = { url: string; error: string };
 export type SourceRunSummary = {
   runId: string;
   sourceId: string;
-  /** `skipped`: fonte pausada (`sources.active = false`); nada foi acessado. */
-  status: "succeeded" | "failed" | "skipped";
+  /** `skipped`: fonte pausada (`sources.active = false`). `idle`: ativa, mas sem acompanhados no modo `tracked`. */
+  status: "succeeded" | "failed" | "skipped" | "idle";
   requests: number;
   discovered: number;
   created: number;
@@ -67,6 +67,7 @@ export type SourceRunSummary = {
 };
 
 export type CollectionSummary = {
+  mode: CollectionMode;
   status: "succeeded" | "failed";
   sources: SourceRunSummary[];
   /** Lotes de usuários cujo lance atual veio do anúncio ligado (etapa 3). */
@@ -244,6 +245,7 @@ export async function runCollection({
 
   const failed = errors.length > 0 || summaries.some((summary) => summary.status === "failed");
   return {
+    mode,
     status: failed ? "failed" : "succeeded",
     sources: summaries,
     lotsUpdated,
@@ -303,6 +305,7 @@ async function collectSource(input: {
 
   let runId = "";
   let skipped = false;
+  let idle = false;
   let discoveryFailed = false;
   try {
     // A fonte se cadastra na primeira execução; depois, só lê se está ativa (pausar não exige deploy) e sincroniza `supportsFinalPrice` (D-99).
@@ -318,13 +321,16 @@ async function collectSource(input: {
       const sourceLimit = Math.min(maxVisits, source.maxVisitsPerRun ?? maxVisits);
       const trackedOnlyVisits = mode === "tracked" ? await findTrackedVisits(source.id, now(), sourceLimit) : null;
       if (trackedOnlyVisits !== null && trackedOnlyVisits.length === 0) {
-        skipped = true;
+        idle = true;
       } else {
-        const run = await db.collectorRun.create({
-          data: { sourceId: source.id, startedAt: now() },
-          select: { id: true },
-        });
-        runId = run.id;
+        // Modo `tracked` não grava em `collector_runs` para não mascarar falhas ou zerar `discovered` da coleta `full` (D-100).
+        if (mode === "full") {
+          const run = await db.collectorRun.create({
+            data: { sourceId: source.id, startedAt: now() },
+            select: { id: true },
+          });
+          runId = run.id;
+        }
         const [places, activeRegions] = await Promise.all([place, regions]);
         if (!places.ok) throw places.error;
         discoveryFailed = await collectListings({
@@ -350,6 +356,7 @@ async function collectSource(input: {
     async finish(common) {
       const base = { runId, sourceId: source.id, requests: fetcher.requests, errors, ...counters };
       if (skipped) return { ...base, status: "skipped" };
+      if (idle) return { ...base, status: "idle" };
       for (const { url, error } of common.errors) {
         if (errors.length < MAX_ERROR_SAMPLES) errors.push({ url, error });
       }
@@ -357,7 +364,9 @@ async function collectSource(input: {
         counters.failed >= SYSTEMIC_FAILURE_MIN_VISITS &&
         ((counters.created === 0 && counters.updated === 0) || counters.failed > counters.created + counters.updated);
       const status =
-        discoveryFailed || systemicParseFailure || common.errors.length > 0 || runId === "" ? "failed" : "succeeded";
+        discoveryFailed || systemicParseFailure || common.errors.length > 0 || (mode === "full" && runId === "")
+          ? "failed"
+          : "succeeded";
       if (runId !== "") {
         await db.collectorRun.update({
           where: { id: runId },
