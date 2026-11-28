@@ -1,12 +1,25 @@
-# Coletor de anúncios (docs/PLANO-COLETA.md, D-26, D-37): todas as fontes de src/sources/index.ts, em paralelo.
+# Coletor de anúncios (docs/PLANO-COLETA.md, D-26, D-37, D-100):
+# - Modo `full` (3x/dia: 06h17, 14h17 e 22h17 BRT): descoberta completa, revisitas, FIPE e manutenção.
+# - Modo `tracked` (1x/h em horário comercial seg–sex, 09h–19h BRT): só lotes ligados a usuários (< 90s).
 # Segredo necessário em Settings → Secrets and variables → Actions: DATABASE_URL (pooler, porta 6543).
 name: Coleta
 
 on:
-  # Disparo pelo pg_cron do Supabase, de 4 em 4 horas (prisma/sql/cron.sql, D-33). Sem `schedule` próprio
-  # para não duplicar execuções na cota mensal do GitHub Actions em repositório privado.
+  schedule:
+    # Coleta completa 3x/dia (06:17, 14:17, 22:17 BRT = 09:17, 17:17, 01:17 UTC)
+    - cron: "17 1,9,17 * * *"
+    # Coleta expressa de acompanhados de hora em hora (09:00–19:00 BRT seg–sex = 12:00–22:00 UTC)
+    - cron: "0 12-22 * * 1-5"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Modo da coleta (full = catálogo completo, tracked = só lotes acompanhados)"
+        type: choice
+        options:
+          - full
+          - tracked
+        default: full
+        required: false
       max_visits:
         description: "Máximo de anúncios lidos por fonte nesta execução"
         default: "400"
@@ -29,6 +42,7 @@ jobs:
       FIPE_LOOKUP: ${{ vars.FIPE_LOOKUP }}
       # Entrada manual passa por variável de ambiente, nunca interpolada direto no comando.
       MAX_VISITS: ${{ inputs.max_visits || '400' }}
+      COLLECT_MODE: ${{ github.event.schedule == '0 12-22 * * 1-5' && 'tracked' || inputs.mode || 'full' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -39,4 +53,4 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx prisma generate
-      - run: npm run collect -- --max-visits "$MAX_VISITS"
+      - run: npm run collect -- --mode "$COLLECT_MODE" --max-visits "$MAX_VISITS"

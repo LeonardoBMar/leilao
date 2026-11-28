@@ -91,8 +91,12 @@ export type CollectionSummary = {
   errors: RunError[];
 };
 
+export type CollectionMode = "full" | "tracked";
+
 type RunOptions = {
   sources: readonly SourceAdapter[];
+  /** `full` (padrão): descoberta + revisitas + FIPE + manutenção. `tracked`: só lotes ligados a usuários (D-100). */
+  mode?: CollectionMode;
   /** Limite de anúncios lidos por fonte nesta execução (a descoberta não conta). */
   maxVisits?: number;
   /**
@@ -117,6 +121,7 @@ type RunOptions = {
  */
 export async function runCollection({
   sources,
+  mode = "full",
   maxVisits = 400,
   createFetcher = (_source, deadline) => createPoliteFetcher({ deadline }),
   budgetMs = DEFAULT_BUDGET_MS,
@@ -125,7 +130,14 @@ export async function runCollection({
 }: RunOptions): Promise<CollectionSummary> {
   const startedAt = now();
   const deadline = startedAt.getTime() + budgetMs;
-  const catalog = fipe !== undefined ? fipe : env.FIPE_LOOKUP === "on" ? createFipeCatalog() : null;
+  const isTrackedOnly = mode === "tracked";
+  const catalog = isTrackedOnly
+    ? null
+    : fipe !== undefined
+      ? fipe
+      : env.FIPE_LOOKUP === "on"
+        ? createFipeCatalog()
+        : null;
   await closeStaleRuns(startedAt);
   // Uma leitura dos municípios e regiões ativas para todas as fontes; se falhar, cada fonte registra a falha.
   const place = loadPlaceLookup().then(
@@ -171,12 +183,21 @@ export async function runCollection({
   const [runs, matchedDuring] = await Promise.all([
     Promise.all(
       sources.map((source) =>
-        collectSource({ source, fetcher: createFetcher(source, deadline), maxVisits, deadline, place, regions, now }),
+        collectSource({
+          source,
+          mode,
+          fetcher: createFetcher(source, deadline),
+          maxVisits,
+          deadline,
+          place,
+          regions,
+          now,
+        }),
       ),
     ),
-    enrich(deadline, 3),
+    isTrackedOnly ? Promise.resolve(0) : enrich(deadline, 3),
   ]);
-  const marketValuesMatched = matchedDuring + (await enrich(now().getTime() + FIPE_TAIL_MS, 8));
+  const marketValuesMatched = isTrackedOnly ? 0 : matchedDuring + (await enrich(now().getTime() + FIPE_TAIL_MS, 8));
   const fipeImports = await imports;
 
   // Lance e resultado dos lotes ligados, com o que foi lido. Falha aqui não impede os alertas.
@@ -205,21 +226,20 @@ export async function runCollection({
   // Falha dos passos comuns aparece no registro de cada fonte, para o app mostrar (o cartão lê `collector_runs`).
   const summaries = await Promise.all(runs.map((run) => run.finish({ errors, alertsCreated, finishedAt: now() })));
 
-  // Manutenção de armazenamento (D-87): roda após `run.finish` para não inflar a duração das fontes nem depender de
-  // execuções ainda `running` ao preservar a última execução por fonte. Só aviso em caso de falha.
+  // Manutenção de armazenamento (D-87) e backtest semanal rodam apenas na coleta completa (`mode: "full"`).
   let maintenance: RetentionSummary = { rawPruned: 0, runsDeleted: 0 };
-  try {
-    maintenance = await pruneCatalogStorage(now());
-  } catch (error) {
-    warn(`manutenção do catálogo: ${describeError(error)}`);
-  }
-
-  // Backtest semanal da qualidade do motor (`engine_quality_snapshots`): não-fatal, nunca marca a coleta como falha.
   let engineQuality: EngineQualityRefreshSummary | null = null;
-  try {
-    engineQuality = await refreshEngineQualitySnapshot(now());
-  } catch (error) {
-    warn(`backtest do motor: ${describeError(error)}`);
+  if (!isTrackedOnly) {
+    try {
+      maintenance = await pruneCatalogStorage(now());
+    } catch (error) {
+      warn(`manutenção do catálogo: ${describeError(error)}`);
+    }
+    try {
+      engineQuality = await refreshEngineQualitySnapshot(now());
+    } catch (error) {
+      warn(`backtest do motor: ${describeError(error)}`);
+    }
   }
 
   const failed = errors.length > 0 || summaries.some((summary) => summary.status === "failed");
@@ -265,6 +285,7 @@ type SourceRun = { finish: (common: FinishInput) => Promise<SourceRunSummary> };
  */
 async function collectSource(input: {
   source: SourceAdapter;
+  mode: CollectionMode;
   fetcher: PoliteFetcher;
   maxVisits: number;
   deadline: number;
@@ -272,7 +293,7 @@ async function collectSource(input: {
   regions: Promise<RegionConfig[]>;
   now: () => Date;
 }): Promise<SourceRun> {
-  const { source, fetcher, maxVisits, deadline, place, regions, now } = input;
+  const { source, mode, fetcher, maxVisits, deadline, place, regions, now } = input;
   const errors: RunError[] = [];
   const counters = { discovered: 0, created: 0, updated: 0, failed: 0 };
   const fail = (url: string, error: string) => {
@@ -294,24 +315,31 @@ async function collectSource(input: {
     });
     skipped = !row.active;
     if (!skipped) {
-      const run = await db.collectorRun.create({
-        data: { sourceId: source.id, startedAt: now() },
-        select: { id: true },
-      });
-      runId = run.id;
-      const [places, activeRegions] = await Promise.all([place, regions]);
-      if (!places.ok) throw places.error;
-      discoveryFailed = await collectListings({
-        source,
-        fetcher,
-        maxVisits: Math.min(maxVisits, source.maxVisitsPerRun ?? maxVisits),
-        deadline,
-        place: places.lookup,
-        regions: activeRegions,
-        now,
-        fail,
-        counters,
-      });
+      const sourceLimit = Math.min(maxVisits, source.maxVisitsPerRun ?? maxVisits);
+      const trackedOnlyVisits = mode === "tracked" ? await findTrackedVisits(source.id, now(), sourceLimit) : null;
+      if (trackedOnlyVisits !== null && trackedOnlyVisits.length === 0) {
+        skipped = true;
+      } else {
+        const run = await db.collectorRun.create({
+          data: { sourceId: source.id, startedAt: now() },
+          select: { id: true },
+        });
+        runId = run.id;
+        const [places, activeRegions] = await Promise.all([place, regions]);
+        if (!places.ok) throw places.error;
+        discoveryFailed = await collectListings({
+          source,
+          trackedOnlyVisits,
+          fetcher,
+          maxVisits: sourceLimit,
+          deadline,
+          place: places.lookup,
+          regions: activeRegions,
+          now,
+          fail,
+          counters,
+        });
+      }
     }
   } catch (error) {
     fail("(execução)", describeError(error));
@@ -351,6 +379,7 @@ async function collectSource(input: {
 /** Devolve `true` se a descoberta não leu a lista inteira (a execução fica como falha). */
 async function collectListings(input: {
   source: SourceAdapter;
+  trackedOnlyVisits: readonly { externalId: string; url: string }[] | null;
   fetcher: PoliteFetcher;
   maxVisits: number;
   deadline: number;
@@ -360,26 +389,35 @@ async function collectListings(input: {
   fail: (url: string, error: string) => void;
   counters: { discovered: number; created: number; updated: number; failed: number };
 }): Promise<boolean> {
-  const { source, fetcher, maxVisits, deadline, place, regions, now, fail, counters } = input;
-  const discovery = await source.discover(fetcher, now());
-  for (const { url, error } of discovery.errors) fail(url, error);
-  counters.discovered = discovery.listings.length;
-  const emptyWithOpen = discovery.complete && discovery.listings.length === 0 && (await hasOpenListings(source.id));
-  if (emptyWithOpen) fail("(descoberta)", "nenhum anúncio encontrado com abertos existentes no catálogo");
+  const { source, trackedOnlyVisits, fetcher, maxVisits, deadline, place, regions, now, fail, counters } = input;
+  let listReadAt: Date | null = null;
+  let discoveryIncomplete = false;
+  let visits: { externalId: string; reason: "due" | "new" }[];
 
-  const discoveredIds = discovery.listings.map((item) => item.externalId);
-  const knownIds = await findKnownIds(source.id, discoveredIds);
-  const seenAt = now();
-  await markSeen(source.id, [...knownIds], seenAt);
-  // Com a lista completa (e sem descoberta vazia suspeita), "não visto agora" significa "saiu da lista" (`goneStatus`).
-  const listReadAt = discovery.complete && !emptyWithOpen ? seenAt : null;
+  if (trackedOnlyVisits !== null) {
+    visits = trackedOnlyVisits.map((item) => ({ externalId: item.externalId, reason: "due" as const }));
+  } else {
+    const discovery = await source.discover(fetcher, now());
+    for (const { url, error } of discovery.errors) fail(url, error);
+    counters.discovered = discovery.listings.length;
+    const emptyWithOpen = discovery.complete && discovery.listings.length === 0 && (await hasOpenListings(source.id));
+    if (emptyWithOpen) fail("(descoberta)", "nenhum anúncio encontrado com abertos existentes no catálogo");
+    discoveryIncomplete = !discovery.complete || emptyWithOpen;
 
-  // Lotes acompanhados primeiro: o lance deles é o que o usuário está olhando.
-  const due = [
-    ...(await findTrackedVisits(source.id, now(), maxVisits)),
-    ...(await findDueVisits(source.id, now(), maxVisits)),
-  ];
-  const visits = planVisits({ due, discovered: discovery.listings, knownIds, budget: maxVisits });
+    const discoveredIds = discovery.listings.map((item) => item.externalId);
+    const knownIds = await findKnownIds(source.id, discoveredIds);
+    const seenAt = now();
+    await markSeen(source.id, [...knownIds], seenAt);
+    // Com a lista completa (e sem descoberta vazia suspeita), "não visto agora" significa "saiu da lista" (`goneStatus`).
+    listReadAt = discovery.complete && !emptyWithOpen ? seenAt : null;
+
+    // Lotes acompanhados primeiro: o lance deles é o que o usuário está olhando.
+    const due = [
+      ...(await findTrackedVisits(source.id, now(), maxVisits)),
+      ...(await findDueVisits(source.id, now(), maxVisits)),
+    ];
+    visits = planVisits({ due, discovered: discovery.listings, knownIds, budget: maxVisits });
+  }
 
   let consecutiveFailures = 0;
   let consecutiveParseFailures = 0;
@@ -438,7 +476,7 @@ async function collectListings(input: {
     fail(url, problem);
     if (visit.reason === "due") await recordCheckFailure(source.id, visit.externalId, now());
   }
-  return !discovery.complete || emptyWithOpen;
+  return discoveryIncomplete;
 }
 
 /**

@@ -7,7 +7,7 @@
 
 import { appendFile } from "node:fs/promises";
 
-import type { CollectionSummary } from "@/server/collector/run";
+import type { CollectionMode, CollectionSummary } from "@/server/collector/run";
 
 import { readFlag, readNumberFlag, runCli } from "./lib/cli";
 
@@ -68,8 +68,14 @@ async function main() {
   if (sources.length === 0)
     throw new Error(`Fonte "${only}" não existe. Fontes: ${SOURCES.map((s) => s.id).join(", ")}.`);
 
+  const rawMode = readFlag("--mode") ?? "full";
+  if (rawMode !== "full" && rawMode !== "tracked") {
+    throw new Error(`Modo "${rawMode}" inválido. Use --mode full ou --mode tracked.`);
+  }
+  const mode: CollectionMode = rawMode;
+
   const maxVisits = readNumberFlag("--max-visits") ?? 400;
-  const summary = await runCollection({ sources, maxVisits });
+  const summary = await runCollection({ sources, maxVisits, mode });
 
   for (const run of summary.sources) {
     process.stdout.write(
