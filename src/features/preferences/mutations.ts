@@ -45,11 +45,6 @@ export async function upsertUserPreferences(
 
   const buyerProfile = input.buyerProfile === DEFAULT_BUYER_PROFILE ? null : input.buyerProfile;
 
-  if (!hasAnyValue(input, buyerProfile)) {
-    await db.userPreference.deleteMany({ where: { ownerId: user.id } });
-    return ok(undefined);
-  }
-
   const data = {
     buyerProfile,
     municipalityIbgeCode: input.municipalityIbgeCode,
@@ -66,16 +61,66 @@ export async function upsertUserPreferences(
     saleDiscountLargeBps: input.saleDiscountLargeBps,
   };
 
+  if (!hasAnyValue(input, buyerProfile)) {
+    // Preserva `onboardingCompletedAt` se já concluído, limpando apenas as sobrescritas (D-101).
+    const existing = await db.userPreference.findUnique({
+      where: { ownerId: user.id },
+      select: { onboardingCompletedAt: true },
+    });
+    if (existing?.onboardingCompletedAt) {
+      await db.userPreference.update({ where: { ownerId: user.id }, data });
+    } else {
+      await db.userPreference.deleteMany({ where: { ownerId: user.id } });
+    }
+    return ok(undefined);
+  }
+
   await db.userPreference.upsert({
     where: { ownerId: user.id },
-    create: { ownerId: user.id, ...data },
+    create: { ownerId: user.id, onboardingCompletedAt: new Date(), ...data },
     update: data,
   });
 
   return ok(undefined);
 }
 
+/** Marca o onboarding de 1º acesso como concluído (D-101), preservando quaisquer preferências existentes. */
+export async function markOnboardingCompleted(): Promise<void> {
+  const user = await requireUser();
+  const now = new Date();
+  await db.userPreference.upsert({
+    where: { ownerId: user.id },
+    create: { ownerId: user.id, onboardingCompletedAt: now },
+    update: { onboardingCompletedAt: now },
+  });
+}
+
 export async function resetUserPreferences(): Promise<void> {
   const user = await requireUser();
+  const existing = await db.userPreference.findUnique({
+    where: { ownerId: user.id },
+    select: { onboardingCompletedAt: true },
+  });
+  if (existing?.onboardingCompletedAt) {
+    await db.userPreference.update({
+      where: { ownerId: user.id },
+      data: {
+        buyerProfile: null,
+        municipalityIbgeCode: null,
+        radiusKm: null,
+        desiredMarginRateBps: null,
+        riskReserveRateBps: null,
+        documentationCost: null,
+        towBase: null,
+        towPerKm: null,
+        towUnknownDistance: null,
+        saleDiscountNoneBps: null,
+        saleDiscountSmallBps: null,
+        saleDiscountMediumBps: null,
+        saleDiscountLargeBps: null,
+      },
+    });
+    return;
+  }
   await db.userPreference.deleteMany({ where: { ownerId: user.id } });
 }

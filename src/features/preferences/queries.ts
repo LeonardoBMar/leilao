@@ -52,6 +52,7 @@ export const getUserPreferences = cache(async (): Promise<UserPreferences> => {
       saleDiscountSmallBps: true,
       saleDiscountMediumBps: true,
       saleDiscountLargeBps: true,
+      onboardingCompletedAt: true,
       updatedAt: true,
       municipality: {
         select: {
@@ -71,6 +72,7 @@ export const getUserPreferences = cache(async (): Promise<UserPreferences> => {
       costOverrides: {},
       raw: EMPTY_RAW,
       hasOverrides: false,
+      onboardingCompletedAt: null,
     };
   }
 
@@ -126,6 +128,7 @@ export const getUserPreferences = cache(async (): Promise<UserPreferences> => {
     costOverrides,
     raw,
     hasOverrides,
+    onboardingCompletedAt: row.onboardingCompletedAt,
   };
 });
 

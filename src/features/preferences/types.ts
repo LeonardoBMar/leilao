@@ -32,4 +32,6 @@ export type UserPreferences = {
   costOverrides: UserDefaultOverrides;
   raw: RawUserPreferences;
   hasOverrides: boolean;
+  /** Quando o usuário concluiu ou pulou o onboarding inicial; nulo exibe o assistente de 1º acesso (D-101). */
+  onboardingCompletedAt: Date | null;
 };

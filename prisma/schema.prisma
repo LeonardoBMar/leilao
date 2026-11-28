@@ -803,8 +803,10 @@ model UserPreference {
   saleDiscountNoneBps   Int?     @map("sale_discount_none_bps")
   saleDiscountSmallBps  Int?     @map("sale_discount_small_bps")
   saleDiscountMediumBps Int?     @map("sale_discount_medium_bps")
-  saleDiscountLargeBps  Int?     @map("sale_discount_large_bps")
-  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  saleDiscountLargeBps  Int?          @map("sale_discount_large_bps")
+  /// Quando o usuário concluiu ou pulou o onboarding de 1º acesso (D-101).
+  onboardingCompletedAt DateTime?     @map("onboarding_completed_at") @db.Timestamptz(3)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   municipality Municipality? @relation(fields: [municipalityIbgeCode], references: [ibgeCode], onDelete: SetNull)
