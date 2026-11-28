@@ -114,6 +114,26 @@ export function EvaluateAnswer({
                   <span className="font-semibold">{CONFIDENCE_SHORT_LABELS[answer.confidence]}</span>
                 )}
               </Fact>
+              {evaluation.liquidity === null ? null : (
+                <Fact label="Taxa de venda">
+                  <span className="font-semibold">{formatRatio(evaluation.liquidity.sellThroughRate)}</span>
+                  {evaluation.liquidity.medianBidCount === null ? null : (
+                    <span className="text-caption text-muted"> · ~{evaluation.liquidity.medianBidCount} lances</span>
+                  )}
+                  {evaluation.liquidity.scope === "category" ? (
+                    <span className="text-caption text-muted"> (categoria)</span>
+                  ) : null}
+                </Fact>
+              )}
+              {evaluation.escalation24h === null ? null : (
+                <Fact label="Escalada 24h">
+                  <span className="font-semibold">+{formatRatio(evaluation.escalation24h.last24hShare)}</span>
+                  <span className="text-caption text-muted">
+                    {" "}
+                    no último dia{evaluation.escalation24h.scope === "category" ? " (categoria)" : ""}
+                  </span>
+                </Fact>
+              )}
             </dl>
             {hasLotComparison ? (
               <dl className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-3 text-body text-foreground tabular-nums">

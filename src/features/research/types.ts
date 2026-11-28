@@ -7,6 +7,7 @@ import type { VehicleOrigin } from "@/domain/listings/origin";
 import type { Cents } from "@/domain/money";
 import type { Evaluation } from "@/domain/research/evaluate";
 import type { ResearchCategory, ResearchCondition, ResearchMetric, ResearchPeriod } from "@/domain/research/filters";
+import type { Escalation24hSummary, LiquiditySummary } from "@/domain/research/liquidity";
 import type { SaleBidStep } from "@/domain/research/sale-bids";
 import type { StateCode, StateSummary } from "@/domain/research/states";
 import type { BidCurvePoint, DistanceBand, GroupSummary, RankedModel } from "@/domain/research/summary";
@@ -154,11 +155,15 @@ export type EvaluateSaleView = EstimateSale & {
   photoUrl: string | null;
 };
 
-/** Resultado do Avaliar com os nomes das versões FIPE para os seletores. */
+/** Resultado do Avaliar com os nomes das versões FIPE para os seletores e sinais de liquidez/escalada (D-99). */
 export type EvaluationView = Evaluation<EvaluateSaleView> & {
   /** Vendas do modelo base no último ano, antes do recorte. */
   modelSales: number;
   versionLabels: Readonly<Record<string, string>>;
+  /** Taxa de venda no leilão e mediana de lances (modelo ou fallback de categoria). */
+  liquidity: LiquiditySummary | null;
+  /** Fração do preço final formada nas últimas 24h (modelo ou fallback de categoria). */
+  escalation24h: Escalation24hSummary | null;
 };
 
 /** Lote do usuário como alvo do Avaliar. */
@@ -172,6 +177,16 @@ export type LotTarget = {
   currentBid: Cents | null;
   /** Lance máximo da análise mais recente do lote, quando calculado. */
   maxBid: Cents | null;
+};
+
+/** Variante de recorte comparável oferecida no seletor do bloco Concorrência (D-99). */
+export type LotMarketVariant = {
+  level: ComparableLevel;
+  label: string;
+  scope: string;
+  href: Route;
+  sales: { id: string; finalBid: Cents }[];
+  band: { low: Cents; median: Cents; high: Cents; confidence: EstimateConfidence } | null;
 };
 
 /**
@@ -188,6 +203,8 @@ export type LotMarketReference = {
   sales: { id: string; finalBid: Cents }[];
   /** Faixa típica; `null` com menos de 5 vendas. */
   band: { low: Cents; median: Cents; high: Cents; confidence: EstimateConfidence } | null;
+  /** Recortes alternativos (família / versão FIPE) quando têm amostra mínima (n >= 5, D-99). */
+  variants?: LotMarketVariant[];
 };
 
 /** Lote aberto do recorte do Avaliar. */

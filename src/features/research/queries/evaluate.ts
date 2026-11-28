@@ -9,8 +9,15 @@ import type { EstimateTarget } from "@/domain/listings/estimates";
 import { VEHICLE_ORIGINS } from "@/domain/listings/origin";
 import { cents } from "@/domain/money";
 import { evaluate, type EvaluateFilters, inCut } from "@/domain/research/evaluate";
-import { vehicleLabel } from "@/domain/research/filters";
+import { DAMAGE_OF_CONDITION, vehicleLabel } from "@/domain/research/filters";
+import {
+  type Escalation24hSummary,
+  type LiquiditySummary,
+  summarizeEscalation24h,
+  summarizeLiquidity,
+} from "@/domain/research/liquidity";
 import { isStateCode } from "@/domain/research/states";
+import { BID_CURVE_LOOKBACK_HOURS } from "@/domain/research/summary";
 import { Prisma } from "@/generated/prisma/client";
 import { requireUser } from "@/server/auth";
 import { db } from "@/server/db";
@@ -68,7 +75,7 @@ export async function loadModelSales(keys: readonly string[], since: Date, until
         coalesce(l.fipe_code, l.market_value_fipe_code) AS fipe_code, l.vehicle_origin::text AS vehicle_origin,
         l.final_bid_cents, l.market_value_cents, s.name AS source, l.photo_urls[1] AS photo_url
       FROM listings l JOIN sources s ON s.id = l.source_id
-      WHERE l.status = 'sold' AND l.final_bid_cents > 0 AND l.ends_at >= ${since}
+      WHERE l.status = 'sold' AND l.final_bid_cents > 0 AND s.supports_final_price = true AND l.ends_at >= ${since}
         AND ${until === null ? sql`TRUE` : sql`l.ends_at < ${until}`}
         AND ${VEHICLE_KEY} IN (${Prisma.join(keys)})
       ORDER BY l.ends_at DESC, l.id`,
@@ -109,6 +116,98 @@ export function salesInWindow(sales: readonly KeyedSale[], key: string, until: D
     .map((item) => item.sale);
 }
 
+const closedSignalRow = z.object({
+  status: z.enum(["sold", "unsold", "conditional"]),
+  bid_count: z.number().int().nullable(),
+});
+
+const escalationRatioRow = z.object({
+  ratio: z.number(),
+});
+
+/**
+ * Liquidez (taxa de venda + mediana de lances) e escalada nas últimas 24h para o modelo avaliado, com fallback
+ * rotulado para a categoria + condição quando a amostra do modelo tem menos de 5 casos (D-99).
+ */
+async function loadEvaluateMarketSignals(
+  vehicleKey: string,
+  condition: EvaluateFilters["condition"],
+  fallbackCategory: string | null,
+  since: Date,
+  until: Date | null,
+): Promise<{ liquidity: LiquiditySummary | null; escalation24h: Escalation24hSummary | null }> {
+  const damageLevel = DAMAGE_OF_CONDITION[condition];
+  const conditionSql = damageLevel === null ? sql`l.damage_level IS NULL` : sql`l.damage_level::text = ${damageLevel}`;
+  const untilSql = until === null ? sql`TRUE` : sql`l.ends_at < ${until}`;
+  const lookbackHours = 24 + BID_CURVE_LOOKBACK_HOURS;
+
+  const queryLiquidity = (scopeFilter: Prisma.Sql) =>
+    rows(
+      closedSignalRow,
+      sql`SELECT l.status::text AS status, l.bid_count::int AS bid_count
+        FROM listings l JOIN sources s ON s.id = l.source_id
+        WHERE l.status IN ('sold', 'unsold', 'conditional')
+          AND s.supports_final_price = true
+          AND l.ends_at >= ${since} AND ${untilSql}
+          AND ${conditionSql} AND ${scopeFilter}
+        ORDER BY l.ends_at DESC LIMIT 2000`,
+    );
+
+  const queryEscalation = (scopeFilter: Prisma.Sql) =>
+    rows(
+      escalationRatioRow,
+      sql`WITH s AS (
+          SELECT l.id, l.ends_at, l.final_bid_cents
+          FROM listings l JOIN sources s ON s.id = l.source_id
+          WHERE l.status = 'sold' AND l.final_bid_cents > 0 AND s.supports_final_price = true
+            AND l.ends_at >= ${since} AND ${untilSql}
+            AND ${conditionSql} AND ${scopeFilter}
+          ORDER BY l.ends_at DESC LIMIT 1000
+        )
+        SELECT DISTINCT ON (s.id) o.bid_cents::float8 / s.final_bid_cents AS ratio
+        FROM s
+        JOIN listing_observations o ON o.listing_id = s.id
+          AND o.bid_cents > 0
+          AND o.observed_at <= s.ends_at - interval '24 hours'
+          AND o.observed_at > s.ends_at - make_interval(hours => ${lookbackHours}::int)
+        ORDER BY s.id, o.observed_at DESC`,
+    );
+
+  const modelFilter = sql`${VEHICLE_KEY} = ${vehicleKey}`;
+  const [modelClosed, modelEscalation] = await Promise.all([queryLiquidity(modelFilter), queryEscalation(modelFilter)]);
+
+  let liquidity = summarizeLiquidity(
+    modelClosed.map((row) => ({ status: row.status, bidCount: row.bid_count })),
+    "model",
+  );
+  let escalation24h = summarizeEscalation24h(
+    modelEscalation.map((row) => row.ratio),
+    "model",
+  );
+
+  if (fallbackCategory !== null && (liquidity === null || escalation24h === null)) {
+    const categoryFilter = sql`l.category = ${fallbackCategory}`;
+    const [catClosed, catEscalation] = await Promise.all([
+      liquidity === null ? queryLiquidity(categoryFilter) : Promise.resolve(null),
+      escalation24h === null ? queryEscalation(categoryFilter) : Promise.resolve(null),
+    ]);
+    if (catClosed !== null) {
+      liquidity = summarizeLiquidity(
+        catClosed.map((row) => ({ status: row.status, bidCount: row.bid_count })),
+        "category",
+      );
+    }
+    if (catEscalation !== null) {
+      escalation24h = summarizeEscalation24h(
+        catEscalation.map((row) => row.ratio),
+        "category",
+      );
+    }
+  }
+
+  return { liquidity, escalation24h };
+}
+
 /**
  * Avaliar (D-71, docs/PLANO-MERCADO.md §5): as vendas do modelo base no último ano (o banco filtra o modelo, como a
  * Pesquisa) e o recorte, a faixa e as contagens calculados no domínio (`evaluate`), com o mesmo critério do preço
@@ -124,13 +223,20 @@ export const getEvaluation = cache(
     await requireUser();
     if (filters.vehicle === null) return null;
     const key = keyOfVehicle(filters.vehicle);
-    const sales = salesInWindow(await loadModelSales([key], salesSince(until), until), key, until);
+    const since = salesSince(until);
+    const sales = salesInWindow(await loadModelSales([key], since, until), key, until);
     const evaluation = evaluate(sales, filters, target);
-    const versionLabels = await loadFipeVersionLabels(evaluation.versions.map((option) => option.value));
+    const fallbackCategory = target?.category ?? sales.find((sale) => sale.category !== null)?.category ?? null;
+    const [versionLabels, signals] = await Promise.all([
+      loadFipeVersionLabels(evaluation.versions.map((option) => option.value)),
+      loadEvaluateMarketSignals(key, filters.condition, fallbackCategory, since, until),
+    ]);
     return {
       ...evaluation,
       modelSales: sales.length,
       versionLabels,
+      liquidity: signals.liquidity,
+      escalation24h: signals.escalation24h,
     };
   },
 );
@@ -298,8 +404,8 @@ async function loadEvaluateModels(): Promise<ResearchModelOption[]> {
   const models = await rows(
     z.object({ key: z.string(), n: z.number().int() }),
     sql`SELECT t.key, count(*)::int AS n
-      FROM (SELECT ${VEHICLE_KEY} AS key FROM listings l
-        WHERE l.status = 'sold' AND l.final_bid_cents > 0 AND l.ends_at >= ${salesSince()}) t
+      FROM (SELECT ${VEHICLE_KEY} AS key FROM listings l JOIN sources s ON s.id = l.source_id
+        WHERE l.status = 'sold' AND l.final_bid_cents > 0 AND s.supports_final_price = true AND l.ends_at >= ${salesSince()}) t
       WHERE t.key IS NOT NULL GROUP BY t.key ORDER BY 2 DESC, 1 LIMIT ${MODEL_SUGGESTIONS_LIMIT}`,
   );
   return models.flatMap(({ key, n }) => {
