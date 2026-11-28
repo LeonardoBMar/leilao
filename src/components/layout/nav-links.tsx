@@ -61,7 +61,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
 export const SYSTEM_NAV_ITEMS: readonly NavItem[] = [
   { href: "/sistema", label: "Coleta", icon: Activity },
   { href: "/sistema/fipe", label: "Correções FIPE", icon: Database },
-  { href: "/sistema/preferencias", label: "Preferências", icon: SlidersHorizontal },
 ];
 
 /** Conteúdo ao lado do item, renderizado no servidor (ex.: contador de alertas não lidos, DESIGN.md §9). */
@@ -109,8 +108,9 @@ function NavList({
   const groupId = useId();
   const systemListId = useId();
   const isAdmin = useSyncExternalStore(subscribeAdminRole, getAdminRoleSnapshot, getAdminRoleServerSnapshot);
-  const isSystemActive = pathname !== null && (pathname === "/sistema" || pathname.startsWith("/sistema/"));
   const isPreferencesActive = pathname === "/sistema/preferencias";
+  const isSystemActive =
+    pathname !== null && !isPreferencesActive && (pathname === "/sistema" || pathname.startsWith("/sistema/"));
   const [systemOpenOverride, setSystemOpenOverride] = useState<{ pathname: string | null; open: boolean } | null>(null);
   const systemOpen =
     systemOpenOverride && systemOpenOverride.pathname === pathname ? systemOpenOverride.open : isSystemActive;
@@ -213,51 +213,49 @@ function NavList({
         })}
       </ul>
 
-      {/* Grupo separado: admins veem Sistema (Coleta, FIPE, Preferências); usuários comuns veem só Preferências (D-90) */}
+      {/* Configurações visível para todos os usuários; bloco operacional Sistema exclusivo para ADMIN (D-90, D-101) */}
       <div className={cn("grid gap-1", collapsed ? "mt-3 border-t border-border/70 pt-3" : "mt-5")}>
         {!collapsed ? (
-          <p className="px-2.5 pb-0.5 font-mono text-overline font-medium text-muted uppercase">
-            {isAdmin ? "Administração" : "Configurações"}
-          </p>
+          <p className="px-2.5 pb-0.5 font-mono text-overline font-medium text-muted uppercase">Configurações</p>
         ) : null}
-        {!isAdmin ? (
-          <Tooltip delayDuration={180} open={collapsed ? undefined : false}>
-            <TooltipTrigger asChild>
-              <Link
-                href="/sistema/preferencias"
-                onClick={() => onNavigate?.()}
-                aria-current={isPreferencesActive ? "page" : undefined}
-                className={cn(
-                  "group relative flex h-10 items-center gap-2.5 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 lg:h-9 pointer-coarse:h-11",
-                  isPreferencesActive
-                    ? "font-semibold text-foreground"
-                    : "hover:bg-primary-subtle/70 hover:text-foreground",
-                )}
-              >
-                {isPreferencesActive ? (
-                  <m.span
-                    aria-hidden="true"
-                    layoutId="nav-active-pill"
-                    transition={MOTION_SPRING}
-                    className="pointer-events-none absolute inset-0 rounded-md bg-primary-subtle ring-1 ring-border ring-inset"
-                  />
-                ) : null}
-                <SlidersHorizontal
+        <Tooltip delayDuration={180} open={collapsed ? undefined : false}>
+          <TooltipTrigger asChild>
+            <Link
+              href="/sistema/preferencias"
+              onClick={() => onNavigate?.()}
+              aria-current={isPreferencesActive ? "page" : undefined}
+              className={cn(
+                "group relative flex h-10 items-center gap-2.5 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 lg:h-9 pointer-coarse:h-11",
+                isPreferencesActive
+                  ? "font-semibold text-foreground"
+                  : "hover:bg-primary-subtle/70 hover:text-foreground",
+              )}
+            >
+              {isPreferencesActive ? (
+                <m.span
                   aria-hidden="true"
-                  strokeWidth={1.75}
-                  className={cn(
-                    "relative z-10 size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
-                    isPreferencesActive && "text-foreground",
-                  )}
+                  layoutId="nav-active-pill"
+                  transition={MOTION_SPRING}
+                  className="pointer-events-none absolute inset-0 rounded-md bg-primary-subtle ring-1 ring-border ring-inset"
                 />
-                <span className={collapsed ? "sr-only" : "relative z-10 truncate"}>Preferências</span>
-              </Link>
-            </TooltipTrigger>
-            <TooltipContent side="right" sideOffset={10}>
-              Preferências
-            </TooltipContent>
-          </Tooltip>
-        ) : collapsed ? (
+              ) : null}
+              <SlidersHorizontal
+                aria-hidden="true"
+                strokeWidth={1.75}
+                className={cn(
+                  "relative z-10 size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
+                  isPreferencesActive && "text-foreground",
+                )}
+              />
+              <span className={collapsed ? "sr-only" : "relative z-10 truncate"}>Preferências</span>
+            </Link>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={10}>
+            Preferências
+          </TooltipContent>
+        </Tooltip>
+
+        {!isAdmin ? null : collapsed ? (
           <DropdownMenu>
             <Tooltip delayDuration={180}>
               <TooltipTrigger asChild>
