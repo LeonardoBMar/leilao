@@ -65,11 +65,26 @@ export function AnalysisSummary({
     setBidValue(cents(next));
   }
 
+  const [selectedMarket, setSelectedMarket] = useState<{
+    market: LotMarketReference | null;
+    level: LotMarketReference["level"] | null;
+  }>({ market, level: market?.level ?? null });
+  const activeMarketLevel =
+    market === null
+      ? undefined
+      : selectedMarket.market === market && selectedMarket.level !== null
+        ? selectedMarket.level
+        : market.level;
+  const activeBand =
+    market === null
+      ? null
+      : (market.variants?.find((variant) => variant.level === activeMarketLevel)?.band ?? market.band);
+
   const quickScenarios: { label: string; value: Cents }[] = [];
   if (currentBid !== null && currentBid > 0) quickScenarios.push({ label: "Lance atual", value: currentBid });
-  if (market?.band) {
-    quickScenarios.push({ label: "Mediana", value: market.band.median });
-    quickScenarios.push({ label: "P75", value: market.band.high });
+  if (activeBand) {
+    quickScenarios.push({ label: "Mediana", value: activeBand.median });
+    quickScenarios.push({ label: "P75", value: activeBand.high });
   }
   if (breakEvenBid !== null && breakEvenBid > 0) {
     quickScenarios.push({ label: "Margem zero", value: breakEvenBid });
@@ -213,6 +228,8 @@ export function AnalysisSummary({
           maxBid={outcome.kind === "viable" ? outcome.maxBid : null}
           bid={bid}
           note={marketNote}
+          selectedLevel={activeMarketLevel}
+          onSelectLevel={(level) => setSelectedMarket({ market, level })}
         />
       )}
     </Card>

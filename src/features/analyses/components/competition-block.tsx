@@ -1,33 +1,57 @@
-import Link from "next/link";
+"use client";
 
+import Link from "next/link";
+import { useState } from "react";
+
+import type { ComparableLevel } from "@/domain/listings/estimates";
 import type { Cents } from "@/domain/money";
 import { limitPosition } from "@/domain/research/evaluate";
 import type { LotMarketReference } from "@/features/research/types";
 import { formatBRL, formatCompactBRL } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 import { limitPositionText } from "../labels";
 
 /**
- * Concorrência (docs/PLANO-MERCADO.md §8, T3.3): quanto outros pagaram por veículos parecidos e onde o lance máximo
- * (e o lance simulado) fica entre eles. Referência descritiva, sem cor de bom ou ruim: não muda o lance máximo, que
- * vem do valor de revenda. Recalcula a cada mudança das premissas e da simulação.
+ * Concorrência (docs/PLANO-MERCADO.md §8, T3.3, D-99): quanto outros pagaram por veículos parecidos e onde o lance
+ * máximo (e o lance simulado) fica entre eles. Quando há amostra mínima (n >= 5) para família ou versão FIPE, permite
+ * alternar o recorte direto na barra lateral.
  */
 export function CompetitionBlock({
   market,
   maxBid,
   bid,
   note,
+  selectedLevel: controlledLevel,
+  onSelectLevel,
 }: {
   market: LotMarketReference;
   maxBid: Cents | null;
   bid: Cents | null;
   /** Linha sobre a época das vendas (análise fixada). */
   note?: string;
+  selectedLevel?: ComparableLevel;
+  onSelectLevel?: (level: ComparableLevel) => void;
 }) {
-  const bids = market.sales.map((sale) => sale.finalBid);
+  const [internalState, setInternalState] = useState<{ market: LotMarketReference; level: ComparableLevel }>({
+    market,
+    level: market.level,
+  });
+  const selectedLevel = controlledLevel ?? (internalState.market === market ? internalState.level : market.level);
+  const handleSelect = (level: ComparableLevel) => {
+    if (onSelectLevel) {
+      onSelectLevel(level);
+    } else {
+      setInternalState({ market, level });
+    }
+  };
+  const variants = market.variants && market.variants.length > 1 ? market.variants : null;
+  const active = variants?.find((variant) => variant.level === selectedLevel) ?? market;
+
+  const bids = active.sales.map((sale) => sale.finalBid);
   const atLimit = maxBid === null ? null : limitPosition(maxBid, bids);
   const atBid = bid === null || bid === maxBid ? null : limitPosition(bid, bids);
-  const { band } = market;
+  const { band } = active;
 
   return (
     <section aria-labelledby="concorrencia" className="grid gap-2.5 border-t border-border-strong pt-5">
@@ -35,10 +59,33 @@ export function CompetitionBlock({
         <h2 id="concorrencia" className="text-label text-foreground">
           Concorrência
         </h2>
-        <Link href={market.href} className="text-label text-accent hover:underline">
+        <Link href={active.href} className="text-label text-accent hover:underline">
           Ver as vendas
         </Link>
       </div>
+      {variants ? (
+        <div role="group" aria-label="Recorte de comparáveis" className="flex flex-wrap gap-1.5">
+          {variants.map((variant) => {
+            const isActive = variant.level === active.level;
+            return (
+              <button
+                key={variant.level}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => handleSelect(variant.level)}
+                className={cn(
+                  "rounded-md border px-2 py-1 text-caption tabular-nums transition-colors",
+                  isActive
+                    ? "border-primary bg-primary text-surface"
+                    : "border-border bg-surface text-foreground-secondary hover:bg-surface-subtle",
+                )}
+              >
+                {variant.label} ({variant.sales.length})
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       {bids.length === 0 ? (
         <p className="text-body text-muted">Nenhuma venda parecida no catálogo ainda.</p>
       ) : (
@@ -62,7 +109,7 @@ export function CompetitionBlock({
         </div>
       )}
       <p className="text-caption text-muted">
-        {market.scope}. {note ?? "Quanto outros pagaram; não muda o lance máximo, que vem do valor de venda."}
+        {active.scope}. {note ?? "Quanto outros pagaram; não muda o lance máximo, que vem do valor de venda."}
       </p>
     </section>
   );

@@ -2,22 +2,15 @@ import "server-only";
 
 import { cache } from "react";
 
+import { vehicleFamilyKey } from "@/domain/listings/vehicle-family";
 import { DEFAULT_EVALUATE_FILTERS, evaluate, type EvaluateFilters, targetFilters } from "@/domain/research/evaluate";
 import { requireUser } from "@/server/auth";
 import { db } from "@/server/db";
 
 import { evaluateScopeLabel } from "../labels";
 import { evaluateHref } from "../search";
-import type { EvaluationView, LotMarketReference } from "../types";
-import {
-  getEvaluation,
-  getLotTarget,
-  keyOfVehicle,
-  loadModelSales,
-  lotTargetSelect,
-  salesInWindow,
-  toLotTarget,
-} from "./evaluate";
+import type { EvaluationView, LotMarketReference, LotMarketVariant } from "../types";
+import { getLotTarget, keyOfVehicle, loadModelSales, lotTargetSelect, salesInWindow, toLotTarget } from "./evaluate";
 import { loadFipeVersionLabels, salesSince } from "./sql";
 
 function bandOf(answer: EvaluationView["answer"]): LotMarketReference["band"] {
@@ -26,16 +19,22 @@ function bandOf(answer: EvaluationView["answer"]): LotMarketReference["band"] {
     : null;
 }
 
-function toLotMarketReference(
-  lotId: string,
+const VARIANT_LABELS = {
+  model: "Modelo base",
+  family: "Mesma família",
+  version: "Mesma versão FIPE",
+} as const;
+
+export function toLotMarketVariant(
   filters: EvaluateFilters,
   evaluation: Pick<EvaluationView, "level" | "comparables" | "answer">,
   versionLabels: Record<string, string>,
-): LotMarketReference {
+): LotMarketVariant {
   return {
     level: evaluation.level,
+    label: VARIANT_LABELS[evaluation.level],
     scope: evaluateScopeLabel(filters, versionLabels),
-    href: evaluateHref({ ...DEFAULT_EVALUATE_FILTERS, lot: lotId }),
+    href: evaluateHref(filters),
     sales: evaluation.comparables.flatMap(({ sale, excluded }) =>
       excluded ? [] : [{ id: sale.id, finalBid: sale.finalBid }],
     ),
@@ -44,18 +43,76 @@ function toLotMarketReference(
 }
 
 /**
+ * Seleciona variantes distintas do recorte comparável (`model` → `family` → `version`), omitindo variantes sem faixa
+ * (`n < 5`) ou cuja contagem de vendas seja idêntica à variante imediatamente mais ampla (D-99).
+ */
+export function buildMarketVariants(
+  base: LotMarketVariant,
+  candidates: readonly (LotMarketVariant | null)[],
+): LotMarketVariant[] {
+  const variants: LotMarketVariant[] = [base];
+  for (const candidate of candidates) {
+    if (candidate === null || candidate.band === null) continue;
+    const previous = variants[variants.length - 1];
+    if (previous && (candidate.level === previous.level || candidate.sales.length === previous.sales.length)) {
+      continue;
+    }
+    variants.push(candidate);
+  }
+  return variants;
+}
+
+function toLotMarketReference(
+  lotId: string,
+  filters: EvaluateFilters,
+  evaluation: Pick<EvaluationView, "level" | "comparables" | "answer">,
+  versionLabels: Record<string, string>,
+  variants?: LotMarketVariant[],
+): LotMarketReference {
+  const base = toLotMarketVariant(filters, evaluation, versionLabels);
+  return {
+    level: base.level,
+    scope: base.scope,
+    href: evaluateHref({ ...DEFAULT_EVALUATE_FILTERS, lot: lotId }),
+    sales: base.sales,
+    band: base.band,
+    ...(variants && variants.length > 1 ? { variants } : {}),
+  };
+}
+
+/**
  * Mercado do lote para a análise (bloco Concorrência e snapshot da fixação, docs/PLANO-MERCADO.md §8): o mesmo recorte
- * do preço provável e do painel da ficha. Com `until`, só as vendas encerradas antes dele (a faixa da época, para a
- * Calibração). Lote de outro dono ou sem marca e modelo é `null`.
+ * do preço provável e do painel da ficha, com variantes por família e versão FIPE quando há amostra mínima (D-99).
+ * Com `until`, só as vendas encerradas antes dele (a faixa da época, para a Calibração). Lote de outro dono ou sem
+ * marca e modelo é `null`.
  */
 export const getLotMarketReference = cache(
   async (lotId: string, until: Date | null = null): Promise<LotMarketReference | null> => {
     const lot = await getLotTarget(lotId);
     if (lot === null) return null;
     const filters = targetFilters(lot.target, lot.id, []);
-    const evaluation = await getEvaluation(filters, lot.target, until);
-    if (evaluation === null) return null;
-    return toLotMarketReference(lot.id, filters, evaluation, evaluation.versionLabels);
+    if (filters.vehicle === null) return null;
+    const key = keyOfVehicle(filters.vehicle);
+    const sales = salesInWindow(await loadModelSales([key], salesSince(until), until), key, until);
+    const baseEval = evaluate(sales, filters, lot.target);
+
+    const familyKey = vehicleFamilyKey(lot.target.brand, lot.target.model, lot.target.category);
+    const familyFilters = familyKey ? { ...filters, family: familyKey, version: null } : null;
+    const familyEval = familyFilters ? evaluate(sales, familyFilters, lot.target) : null;
+
+    const versionCode = lot.target.fipeCode;
+    const versionFilters = versionCode ? { ...filters, family: null, version: versionCode } : null;
+    const versionEval = versionFilters ? evaluate(sales, versionFilters, lot.target) : null;
+
+    const versionCodes = [...baseEval.versions.map((option) => option.value), ...(versionCode ? [versionCode] : [])];
+    const versionLabels = await loadFipeVersionLabels(versionCodes);
+
+    const variants = buildMarketVariants(toLotMarketVariant(filters, baseEval, versionLabels), [
+      familyFilters && familyEval ? toLotMarketVariant(familyFilters, familyEval, versionLabels) : null,
+      versionFilters && versionEval ? toLotMarketVariant(versionFilters, versionEval, versionLabels) : null,
+    ]);
+
+    return toLotMarketReference(lot.id, filters, baseEval, versionLabels, variants);
   },
 );
 
