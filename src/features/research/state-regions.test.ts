@@ -60,6 +60,23 @@ describe("stateMapRegions", () => {
     expect(price.legendTitle).toBe("Mediana do lance final, em milhares de R$");
     expect(go?.ariaLabel.replace(/\s/g, " ")).toBe("Goiás: mediana R$ 38,9 mil de lance final, 15 vendas");
   });
+
+  it("exibe aviso de viés de fonte única no tooltip e suprime quando o usuário já filtrou uma fonte", () => {
+    const biasedView = {
+      metric: "ratio" as const,
+      states: buildStateSummaries(
+        { SC: { n: 80, p25: 0.25, median: 0.3, p75: 0.36 } },
+        { SC: [{ name: "Detran-SC", sales: 80 }] },
+      ),
+    };
+    const unfiltered = stateMapRegions(biasedView, DEFAULT_RESEARCH_FILTERS);
+    const scUnfiltered = unfiltered.regions.find((item) => item.state === "SC");
+    expect(scUnfiltered?.tooltip.lines).toContain("1 fonte (Detran-SC) — não representa todo o estado");
+
+    const filtered = stateMapRegions(biasedView, { ...DEFAULT_RESEARCH_FILTERS, source: "detran-sc" });
+    const scFiltered = filtered.regions.find((item) => item.state === "SC");
+    expect(scFiltered?.tooltip.lines).not.toContain("1 fonte (Detran-SC) — não representa todo o estado");
+  });
 });
 
 describe("stateRangeRows", () => {

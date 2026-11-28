@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { stateCode } from "../listings/place";
-import { buildStateSummaries, isStateCode, STATE_CODES, STATE_NAMES } from "./states";
+import {
+  buildStateSummaries,
+  computeSourceConcentration,
+  isSingleSourceBiased,
+  isStateCode,
+  sourceBiasNote,
+  STATE_CODES,
+  STATE_NAMES,
+} from "./states";
 
 describe("STATE_CODES", () => {
   it("tem os 27 estados", () => {
@@ -37,5 +45,54 @@ describe("buildStateSummaries", () => {
     });
     expect(states.find(({ state }) => state === "MT")?.summary).toEqual({ kind: "few", n: 2 });
     expect(states.find(({ state }) => state === "AC")?.summary).toEqual({ kind: "none" });
+  });
+
+  it("calcula concentração e viés de fonte única por estado", () => {
+    const states = buildStateSummaries(
+      {
+        SC: { n: 100, p25: 0.28, median: 0.32, p75: 0.37 },
+        SP: { n: 200, p25: 0.36, median: 0.43, p75: 0.5 },
+        MG: { n: 100, p25: 0.33, median: 0.38, p75: 0.44 },
+      },
+      {
+        SC: [{ name: "Detran-SC", sales: 100 }],
+        SP: [
+          { name: "Freitas", sales: 120 },
+          { name: "Superbid", sales: 80 },
+        ],
+        MG: [
+          { name: "Detran-MG", sales: 90 },
+          { name: "Leilo", sales: 10 },
+        ],
+      },
+    );
+    const sc = states.find(({ state }) => state === "SC");
+    const sp = states.find(({ state }) => state === "SP");
+    const mg = states.find(({ state }) => state === "MG");
+
+    expect(sc).toMatchObject({ sourceCount: 1, dominantSource: { name: "Detran-SC", share: 1 } });
+    expect(sp).toMatchObject({ sourceCount: 2, dominantSource: { name: "Freitas", share: 0.6 } });
+    expect(mg).toMatchObject({ sourceCount: 2, dominantSource: { name: "Detran-MG", share: 0.9 } });
+
+    expect(sc && isSingleSourceBiased(sc)).toBe(true);
+    expect(sp && isSingleSourceBiased(sp)).toBe(false);
+    expect(mg && isSingleSourceBiased(mg)).toBe(true);
+    expect(sc && sourceBiasNote(sc)).toBe("1 fonte (Detran-SC) — não representa todo o estado");
+    expect(sp && sourceBiasNote(sp)).toBeNull();
+    expect(mg && sourceBiasNote(mg)).toBe("90% em Detran-MG (2 fontes) — não representa todo o estado");
+  });
+});
+
+describe("computeSourceConcentration", () => {
+  it("ignora fontes sem venda e desempata por nome", () => {
+    expect(computeSourceConcentration([])).toEqual({ sourceCount: 0, dominantSource: null });
+    expect(computeSourceConcentration([{ name: "X", sales: 0 }])).toEqual({ sourceCount: 0, dominantSource: null });
+    expect(isSingleSourceBiased({ sourceCount: 0, dominantSource: null })).toBe(false);
+    expect(
+      computeSourceConcentration([
+        { name: "Beta", sales: 10 },
+        { name: "Alfa", sales: 10 },
+      ]),
+    ).toEqual({ sourceCount: 2, dominantSource: { name: "Alfa", share: 0.5 } });
   });
 });

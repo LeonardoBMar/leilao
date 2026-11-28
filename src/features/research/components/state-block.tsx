@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { AlertTriangle, ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { BRAZIL_MAP_CREDIT } from "@/components/charts/brazil-geometry";
@@ -6,9 +6,9 @@ import { BrazilMap } from "@/components/charts/brazil-map";
 import { DistributionChart } from "@/components/charts/distribution-chart";
 import { MapLegend } from "@/components/charts/map-legend";
 import { RangeBars } from "@/components/charts/range-bars";
-import { LinkTabs, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
+import { Badge, LinkTabs, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { effectiveMetric, type ResearchFilters } from "@/domain/research/filters";
-import { STATE_NAMES } from "@/domain/research/states";
+import { computeSourceConcentration, sourceBiasNote, STATE_NAMES } from "@/domain/research/states";
 import { MIN_SAMPLE } from "@/domain/research/summary";
 import { niceTicks } from "@/lib/charts";
 import { formatBRL, formatDate, formatRatio } from "@/lib/format";
@@ -147,7 +147,7 @@ export async function StateBlock({ filters, noSales }: { filters: ResearchFilter
                     <div className="mt-3 grid content-start gap-4">{mapPanel}</div>
                   </details>
                 </div>
-                <StateDetailPanel detail={detail} />
+                <StateDetailPanel detail={detail} sourceFiltered={filters.source !== null} />
               </div>
               <SummaryDataTable
                 labelHeading="Estado"
@@ -172,7 +172,7 @@ export async function StateBlock({ filters, noSales }: { filters: ResearchFilter
 }
 
 /** Detalhe do estado escolhido: distribuição frente à do Brasil, fontes e, com poucas vendas, cada uma. */
-function StateDetailPanel({ detail }: { detail: StateDetail | null }) {
+function StateDetailPanel({ detail, sourceFiltered }: { detail: StateDetail | null; sourceFiltered: boolean }) {
   if (detail === null) {
     return (
       <p className="self-center text-body text-muted lg:max-w-sm">
@@ -188,16 +188,26 @@ function StateDetailPanel({ detail }: { detail: StateDetail | null }) {
     { key: "state", label: name, distribution: detail.distribution, emphasis: true },
     { key: "brasil", label: "Brasil", distribution: detail.national, emphasis: false },
   ];
+  const bias = sourceFiltered ? null : sourceBiasNote(computeSourceConcentration(detail.sources));
 
   return (
     <section aria-labelledby="pesquisa-estado-detalhe" className="grid min-w-0 content-start gap-4">
-      <div className="grid gap-1">
-        <h3 id="pesquisa-estado-detalhe" className="text-heading-3 text-foreground">
-          {name}
-        </h3>
+      <div className="grid gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 id="pesquisa-estado-detalhe" className="text-heading-3 text-foreground">
+            {name}
+          </h3>
+          {bias ? <Badge variant="warning">Viés de fonte única</Badge> : null}
+        </div>
         <p className="text-label font-normal text-muted">
           {salesLabel(detail.sales)}: {detail.sources.map((source) => `${source.name} ${source.sales}`).join(", ")}
         </p>
+        {bias ? (
+          <p className="flex items-start gap-1.5 text-caption text-warning">
+            <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            <span>{bias}.</span>
+          </p>
+        ) : null}
       </div>
       <DistributionChart
         ariaLabel={`${name} comparado com o Brasil, em % da FIPE. ${rows

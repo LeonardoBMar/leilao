@@ -3,7 +3,7 @@ import { toDataStep } from "@/components/charts/data-steps";
 import type { LegendItem } from "@/components/charts/map-legend";
 import type { RangeRow } from "@/components/charts/range-bars";
 import type { ResearchFilters } from "@/domain/research/filters";
-import { STATE_NAMES, type StateCode } from "@/domain/research/states";
+import { sourceBiasNote, STATE_NAMES, type StateCode } from "@/domain/research/states";
 import {
   type DistanceBand,
   type GroupSummary,
@@ -44,9 +44,11 @@ export function stateMapRegions(
   const measure = view.metric === "ratio" ? "da FIPE" : "de lance final";
   const action = (selected: boolean) => (selected ? "Clique para voltar ao Brasil" : "Clique para ver o detalhe");
 
-  const regions = view.states.map(({ state, summary }): MapRegion => {
+  const regions = view.states.map(({ state, summary, sourceCount, dominantSource }): MapRegion => {
     const name = STATE_NAMES[state];
     const selected = filters.state === state;
+    // Se o usuário filtrou explicitamente 1 fonte, o aviso de fonte única seria redundante (D-99).
+    const bias = filters.source === null ? sourceBiasNote({ sourceCount, dominantSource }) : null;
     // Outro estado é outro recorte: a venda aberta fecha.
     const href = researchHref({ ...filters, state: selected ? null : state, sale: null });
     if (summary.kind === "summary") {
@@ -58,13 +60,14 @@ export function stateMapRegions(
         value: `${mapValue(view.metric, summary.median)}${small ? "*" : ""}`,
         tone: { kind: "colored", step: toDataStep(scale?.step(summary.median) ?? 3) },
         href,
-        ariaLabel: `${name}: mediana ${format(summary.median)} ${measure}, ${smallSampleLabel(summary.n)}`,
+        ariaLabel: `${name}: mediana ${format(summary.median)} ${measure}, ${smallSampleLabel(summary.n)}${bias ? `, ${bias}` : ""}`,
         tooltip: {
           title: name,
           lines: [
             `Mediana ${format(summary.median)} ${measure}`,
             `Metade das vendas entre ${format(summary.low)} e ${format(summary.high)}`,
             smallSampleLabel(summary.n),
+            ...(bias ? [bias] : []),
             action(selected),
           ],
         },
@@ -78,10 +81,10 @@ export function stateMapRegions(
         value: `(${summary.n})`,
         tone: { kind: "few" },
         href,
-        ariaLabel: `${name}: ${salesLabel(summary.n)}, poucas para uma mediana`,
+        ariaLabel: `${name}: ${salesLabel(summary.n)}, poucas para uma mediana${bias ? `, ${bias}` : ""}`,
         tooltip: {
           title: name,
-          lines: [`${salesLabel(summary.n)}: poucas para uma mediana`, action(selected)],
+          lines: [`${salesLabel(summary.n)}: poucas para uma mediana`, ...(bias ? [bias] : []), action(selected)],
         },
       };
     }

@@ -47,15 +47,32 @@ async function loadStateMap(filters: ResearchFilters): Promise<StateMapView> {
   cacheTag(RESEARCH_CACHE_TAG);
   const metric = effectiveMetric(filters);
   const value = metric === "ratio" ? RATIO : sql`l.final_bid_cents::float8`;
-  const byState = await rows(
-    z.object({ state: z.string(), ...statsShape }),
-    sql`SELECT l.state AS state, ${statsColumns(value)} FROM listings l
-      WHERE ${salesWhere(filters, { state: false, ratio: metric === "ratio" })} AND l.state IS NOT NULL
-      GROUP BY l.state`,
-  );
+  const where = salesWhere(filters, { state: false, ratio: metric === "ratio" });
+  const [byState, byStateSource] = await Promise.all([
+    rows(
+      z.object({ state: z.string(), ...statsShape }),
+      sql`SELECT l.state AS state, ${statsColumns(value)} FROM listings l
+        WHERE ${where} AND l.state IS NOT NULL
+        GROUP BY l.state`,
+    ),
+    rows(
+      z.object({ state: z.string(), name: z.string(), sales: z.number().int() }),
+      sql`SELECT l.state AS state, s.name AS name, count(*)::int AS sales
+        FROM listings l JOIN sources s ON s.id = l.source_id
+        WHERE ${where} AND l.state IS NOT NULL
+        GROUP BY l.state, s.name`,
+    ),
+  ]);
   const stats: Partial<Record<StateCode, GroupStats>> = {};
   for (const row of byState) if (isStateCode(row.state)) stats[row.state] = toStats(row);
-  return { metric, states: buildStateSummaries(stats) };
+  const sourcesByState: Partial<Record<StateCode, { name: string; sales: number }[]>> = {};
+  for (const row of byStateSource) {
+    if (!isStateCode(row.state)) continue;
+    const list = sourcesByState[row.state] ?? [];
+    list.push({ name: row.name, sales: row.sales });
+    sourcesByState[row.state] = list;
+  }
+  return { metric, states: buildStateSummaries(stats, sourcesByState) };
 }
 
 /**
