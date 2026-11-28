@@ -27,6 +27,7 @@
     "db:cron": "prisma db execute --file prisma/sql/cron.sql",
     "db:reparse": "node --conditions=react-server --import tsx scripts/reparse.ts",
     "db:seed": "node --conditions=react-server --import tsx scripts/seed-municipalities.ts",
+    "db:seed-demo": "node --conditions=react-server --import tsx scripts/seed-demo.ts",
     "db:estimate-backtest": "node --conditions=react-server --import tsx scripts/estimate-backtest.ts",
     "db:origins": "node --conditions=react-server --import tsx scripts/origin-backfill.ts",
     "db:vehicle-keys": "node --conditions=react-server --import tsx scripts/vehicle-key-backfill.ts",
