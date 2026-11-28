@@ -1,13 +1,20 @@
 "use server";
 
 import { refresh, revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { BUYER_PROFILES } from "@/domain/finance/defaults";
 import { bps, cents } from "@/domain/money";
 import type { CalibrationPreferencePatch } from "@/domain/research/cost-calibration";
 import { type ActionState, failure, formValues, validationError } from "@/lib/action-state";
 
-import { resetUserPreferences, upsertUserPreferences, type UpsertUserPreferencesError } from "./mutations";
+import {
+  markOnboardingCompleted,
+  resetUserPreferences,
+  upsertUserPreferences,
+  type UpsertUserPreferencesError,
+} from "./mutations";
 import { getUserPreferences } from "./queries";
 import { userPreferencesInputSchema } from "./schemas";
 
@@ -94,4 +101,79 @@ export async function applyCostCalibrationAction(patch: CalibrationPreferencePat
 
   revalidateAffectedRoutes();
   return { status: "success", message: "Ajustes de calibração aplicados às suas preferências." };
+}
+
+const onboardingSchema = z.object({
+  municipalityIbgeCode: z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim() ?? "";
+      if (!trimmed) return null;
+      const parsed = Number(trimmed);
+      return Number.isInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
+    })
+    .refine((value) => value === null || !Number.isNaN(value), "Município inválido."),
+  radiusKm: z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim() ?? "";
+      if (!trimmed) return null;
+      const parsed = Number(trimmed);
+      return Number.isInteger(parsed) && parsed >= 25 && parsed <= 1000 ? parsed : Number.NaN;
+    })
+    .refine((value) => value === null || !Number.isNaN(value), "Raio deve ficar entre 25 e 1.000 km."),
+  buyerProfile: z.enum(BUYER_PROFILES).default("reseller"),
+  desiredMarginPercent: z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim().replace(",", ".") ?? "";
+      if (!trimmed) return null;
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) && parsed >= 0 && parsed <= 80 ? bps(Math.round(parsed * 100)) : Number.NaN;
+    })
+    .refine((value) => value === null || !Number.isNaN(value), "Margem deve ficar entre 0% e 80%."),
+  intent: z.enum(["finish", "create_watch"]).default("finish"),
+});
+
+/** Salva as escolhas do onboarding de 1º acesso e marca `onboarding_completed_at` (D-101). */
+export async function completeOnboardingAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const parsed = onboardingSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return validationError(parsed.error, formData);
+
+  const { raw } = await getUserPreferences();
+  const data = parsed.data;
+  const result = await upsertUserPreferences({
+    buyerProfile: data.buyerProfile,
+    municipalityIbgeCode: data.municipalityIbgeCode,
+    radiusKm: data.radiusKm,
+    desiredMarginRateBps: data.desiredMarginPercent === null ? null : bps(data.desiredMarginPercent),
+    riskReserveRateBps: raw.riskReserveRateBps,
+    documentationCost: raw.documentationCost,
+    towBase: raw.towBase,
+    towPerKm: raw.towPerKm,
+    towUnknownDistance: raw.towUnknownDistance,
+    saleDiscountNoneBps: raw.saleDiscountNoneBps,
+    saleDiscountSmallBps: raw.saleDiscountSmallBps,
+    saleDiscountMediumBps: raw.saleDiscountMediumBps,
+    saleDiscountLargeBps: raw.saleDiscountLargeBps,
+  });
+  if (!result.ok) return failure(UPSERT_ERRORS[result.error], formData);
+
+  await markOnboardingCompleted();
+  revalidateAffectedRoutes();
+
+  if (data.intent === "create_watch") {
+    redirect("/monitores/novo");
+  }
+  return { status: "success", message: "Configuração inicial salva." };
+}
+
+/** Pula o assistente de 1º acesso sem alterar as preferências padrão (D-101). */
+export async function skipOnboardingAction(): Promise<ActionState> {
+  await markOnboardingCompleted();
+  revalidateAffectedRoutes();
+  return { status: "success", message: "Você pode ajustar suas preferências a qualquer momento." };
 }

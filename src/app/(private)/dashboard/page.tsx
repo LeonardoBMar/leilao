@@ -18,6 +18,7 @@ import { ToAnalyze, ToAnalyzeSkeleton } from "@/features/dashboard/components/to
 import { CollectorStatusLine, CollectorStatusLineSkeleton } from "@/features/listings/components/collector-status";
 import { AuctionDaySection } from "@/features/lots/components/auction-day-panel";
 import { FollowedLots, FollowedLotsSkeleton } from "@/features/lots/components/followed-lots";
+import { OnboardingBanner } from "@/features/preferences/components/onboarding-banner";
 
 export const metadata: Metadata = { title: "Início · Leilão Tracker" };
 
@@ -83,6 +84,14 @@ export default function DashboardPage({ searchParams }: PageProps<"/dashboard">)
           <Suspense fallback={null}>
             <DashboardNotice searchParams={searchParams} />
           </Suspense>
+        </div>
+
+        <div className="empty:hidden">
+          <SectionErrorBoundary title="Configuração inicial indisponível">
+            <Suspense fallback={null}>
+              <OnboardingBanner />
+            </Suspense>
+          </SectionErrorBoundary>
         </div>
 
         <SectionErrorBoundary title="Resumo operacional indisponível">
