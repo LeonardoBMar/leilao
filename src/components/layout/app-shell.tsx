@@ -389,7 +389,7 @@ export function AppShell({
           : undefined;
 
   return (
-    <div className="flex min-h-dvh bg-background lg:h-dvh lg:overflow-hidden">
+    <div className="flex min-h-dvh bg-background lg:h-dvh lg:overflow-hidden print:block print:h-auto print:min-h-0 print:overflow-visible print:bg-white">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3.5 focus:py-2 focus:text-body focus:font-medium focus:text-foreground focus:shadow-md focus:ring-2 focus:ring-accent focus:outline-2 focus:outline-transparent"
@@ -402,7 +402,7 @@ export function AppShell({
         aria-label="Navegação lateral"
         data-collapsed={collapsed ? "true" : "false"}
         className={cn(
-          "sticky top-0 z-40 hidden h-dvh shrink-0 flex-col border-r border-border bg-background lg:flex",
+          "sticky top-0 z-40 hidden h-dvh shrink-0 flex-col border-r border-border bg-background lg:flex print:hidden",
           sidebarTransitionReady &&
             sidebarAnimate &&
             "transition-[width] duration-220 ease-[var(--ease-out)] motion-reduce:transition-none",
@@ -547,11 +547,11 @@ export function AppShell({
       {/* Coluna principal em superfície branca (`bg-surface`) colada ao topo, direita e base */}
       <div
         ref={canvasRef}
-        className="relative z-10 flex min-h-dvh min-w-0 flex-1 flex-col bg-surface lg:h-dvh lg:min-h-0 lg:scroll-pt-12 lg:overflow-y-auto"
+        className="relative z-10 flex min-h-dvh min-w-0 flex-1 flex-col bg-surface lg:h-dvh lg:min-h-0 lg:scroll-pt-12 lg:overflow-y-auto print:block print:h-auto print:min-h-0 print:overflow-visible"
       >
         <header
           className={cn(
-            "sticky top-0 z-30 h-12 shrink-0 border-b bg-surface transition-colors duration-150 ease-[var(--ease-out)] motion-reduce:transition-none",
+            "sticky top-0 z-30 h-12 shrink-0 border-b bg-surface transition-colors duration-150 ease-[var(--ease-out)] motion-reduce:transition-none print:hidden",
             scrolled ? "border-border shadow-xs" : "border-border/80",
           )}
         >
@@ -606,7 +606,7 @@ export function AppShell({
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-360 px-4 py-6 outline-none md:px-6 lg:px-8 lg:py-7"
+          className="mx-auto w-full max-w-360 px-4 py-6 outline-none md:px-6 lg:px-8 lg:py-7 print:max-w-none print:p-0"
         >
           {children}
         </main>

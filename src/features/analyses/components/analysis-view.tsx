@@ -1,4 +1,4 @@
-import { ArrowLeft, FilePen, GitBranchPlus, GitCompareArrows } from "lucide-react";
+import { ArrowLeft, FilePen, GitBranchPlus, GitCompareArrows, Printer } from "lucide-react";
 import type { Route } from "next";
 import { notFound } from "next/navigation";
 
@@ -112,6 +112,10 @@ export async function AnalysisView({
             <ButtonLink href={`/lotes/${lot.id}`} variant="secondary">
               <ArrowLeft aria-hidden="true" />
               Ver lote
+            </ButtonLink>
+            <ButtonLink href={`/lotes/${lot.id}/dossie`} variant="secondary">
+              <Printer aria-hidden="true" />
+              Dossiê / PDF
             </ButtonLink>
             {isFixed ? (
               analysis.openDraftId ? (

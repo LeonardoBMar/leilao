@@ -215,3 +215,27 @@
     animation: none;
   }
 }
+
+@page {
+  size: A4;
+  margin: 14mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff;
+    color: #111318;
+    font-size: 11pt;
+  }
+
+  .dossier-heading {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .dossier-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

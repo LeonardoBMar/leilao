@@ -1,9 +1,9 @@
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Printer } from "lucide-react";
 import { notFound } from "next/navigation";
 
 import { BreadcrumbLink, BreadcrumbPage, Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { PageHeader } from "@/components/layout/page-header";
-import { Alert, AlertDescription, Badge, Section, SectionTitle, Skeleton } from "@/components/ui";
+import { Alert, AlertDescription, Badge, ButtonLink, Section, SectionTitle, Skeleton } from "@/components/ui";
 import { formatDateTime, formatKm } from "@/lib/format";
 
 import { getLot } from "../queries";
@@ -63,6 +63,10 @@ export async function LotDetailView({
         meta={isArchived ? <Badge variant="outline">Arquivado</Badge> : undefined}
         actions={
           <>
+            <ButtonLink href={`/lotes/${lot.id}/dossie`} variant="secondary">
+              <Printer aria-hidden="true" />
+              Dossiê / PDF
+            </ButtonLink>
             <EditLotDrawer lot={lot} />
             {nextAction}
             <LotActions
