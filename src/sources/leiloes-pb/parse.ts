@@ -26,18 +26,38 @@ export const LEILOES_PB_NAME = "Leilões PB";
 /** Página inicial: lista os eventos (leilões) com lotes abertos. */
 export const LEILOES_PB_HOME_URL = `${LEILOES_PB_BASE_URL}/`;
 
+/** Configuração de um site da plataforma Suporte Leilões (ex.: Leilões PB, Leilão Brasil; D-67, D-99). */
+export type SuporteLeiloesSiteConfig = {
+  baseUrl: string;
+  /** Pasta do site no servidor de arquivos da plataforma (ex.: `"leiloespbcombr"`). */
+  photoFolder: string;
+};
+
+export const LEILOES_PB_CONFIG: SuporteLeiloesSiteConfig = {
+  baseUrl: LEILOES_PB_BASE_URL,
+  photoFolder: "leiloespbcombr",
+};
+
+/** Monta URL canônica do lote num site Suporte Leilões. */
+export const suporteLeiloesListingUrl = (baseUrl: string, lotId: string) =>
+  `${baseUrl}/eventos/leilao/leilao/lote/${lotId}/lote`;
+
+/** Monta URL da página de lotes do evento num site Suporte Leilões. */
+export const suporteLeiloesAuctionUrl = (baseUrl: string, auctionId: string, page: number) =>
+  `${baseUrl}/eventos/leilao/${auctionId}/leilao?page=${page}`;
+
 /**
  * Anúncio = lote, pelo id do site. O endereço do site é `/eventos/leilao/{slug do leilão}/lote/{id}/{slug do lote}`,
  * mas os dois slugs podem ser qualquer texto: a página só depende do id.
  */
-export const leiloesPbListingUrl = (lotId: string) => `${LEILOES_PB_BASE_URL}/eventos/leilao/leilao/lote/${lotId}/lote`;
+export const leiloesPbListingUrl = (lotId: string) => suporteLeiloesListingUrl(LEILOES_PB_BASE_URL, lotId);
 
 /** Página `page` da lista de lotes do evento (48 por página); o slug do evento também pode ser qualquer texto. */
 export const leiloesPbAuctionUrl = (auctionId: string, page: number) =>
-  `${LEILOES_PB_BASE_URL}/eventos/leilao/${auctionId}/leilao?page=${page}`;
+  suporteLeiloesAuctionUrl(LEILOES_PB_BASE_URL, auctionId, page);
 
-/** Fotos do lote: só as da pasta de bens deste site, no servidor de arquivos da plataforma Suporte Leilões. */
-const PHOTO_PREFIX = `${SUPORTE_LEILOES_IMAGE_ORIGIN}/leiloespbcombr/bens/`;
+/** Prefixo de fotos do lote no servidor de arquivos da plataforma Suporte Leilões. */
+const photoPrefixOf = (photoFolder: string) => `${SUPORTE_LEILOES_IMAGE_ORIGIN}/${photoFolder}/bens/`;
 
 /**
  * Situação do lote (`status` do JSON), com o nome que o site mostra nos cartões do evento, conferida em ~1.000 lotes
@@ -93,7 +113,10 @@ export function parseLeiloesPbAuctionPage(html: string, auctionId: string): Leil
 }
 
 /** Lê a página do lote. `null`: falta o `var lote` ou ele está fora do formato (o site mudou). */
-export function parseLeiloesPbLotPage(html: string): LeiloesPbRaw | null {
+export function parseLeiloesPbLotPage(
+  html: string,
+  config: SuporteLeiloesSiteConfig = LEILOES_PB_CONFIG,
+): LeiloesPbRaw | null {
   const parsed = leiloesPbPageLotSchema.safeParse(extractAssignedJson(html, "var lote ="));
   if (!parsed.success) return null;
   const lot = parsed.data;
@@ -116,7 +139,7 @@ export function parseLeiloesPbLotPage(html: string): LeiloesPbRaw | null {
     minimumBid: moneyText(lot.valorInicial),
     marketValue: moneyText(lot.valorMercado),
     ...feesOf(lot),
-    photos: photosOf(html),
+    photos: photosOf(html, config.photoFolder),
   };
 }
 
@@ -147,13 +170,17 @@ function feesOf(lot: LeiloesPbPageLot): Pick<LeiloesPbRaw, "commissionPercent" |
 }
 
 /** Fotos da galeria do lote, na ordem do site, sem repetir. */
-function photosOf(html: string): string[] {
-  const pattern = new RegExp(`(?:src|href)="(${escapeRegExp(PHOTO_PREFIX)}[^"]+)"`, "g");
+function photosOf(html: string, photoFolder: string): string[] {
+  const pattern = new RegExp(`(?:src|href)="(${escapeRegExp(photoPrefixOf(photoFolder))}[^"]+)"`, "g");
   return unique([...html.matchAll(pattern)].map(([, url]) => decodeHtmlEntities(url ?? "")));
 }
 
 /** Dado bruto → anúncio no formato único. */
-export function buildLeiloesPbListing(raw: LeiloesPbRaw, now: Date): ListingInput {
+export function buildLeiloesPbListing(
+  raw: LeiloesPbRaw,
+  now: Date,
+  config: SuporteLeiloesSiteConfig = LEILOES_PB_CONFIG,
+): ListingInput {
   const vehicle = parseLeiloesPbTitle(raw.title, now);
   const auctionAt = siteDate(raw.auctionStartsAt);
   const status = mapStatus(raw.statusCode, auctionAt, now);
@@ -164,7 +191,7 @@ export function buildLeiloesPbListing(raw: LeiloesPbRaw, now: Date): ListingInpu
 
   return {
     externalId: raw.lotId,
-    url: leiloesPbListingUrl(raw.lotId),
+    url: suporteLeiloesListingUrl(config.baseUrl, raw.lotId),
     lotNumber: raw.lotNumber,
     title: vehicle.name || "Lote sem descrição",
     vehicle: {
@@ -253,25 +280,41 @@ function conditionOf(raw: Pick<LeiloesPbRaw, "title" | "description">): ListingI
 }
 
 /**
- * "Patio: LEILÕES PB - PATIO (BAYEUX)" ou "Patio: LEILÕES PB- PATIO ( FEIRA DE SANTANA - BA)". O edital cita pátios em
- * Bayeux/PB e no Distrito Federal: sem a linha, o local fica desconhecido (nunca adivinhado).
+ * Extrai pátio/cidade/UF da descrição: suporta tanto o formato Leilões PB ("Pátio: ... (CIDADE - UF)") quanto o
+ * formato de outros sites Suporte Leilões ("Localização: Ribeirão Preto - SP"). Sem linha reconhecida, fica nulo.
  */
 function placeOf(description: readonly string[]): ListingInput["location"] {
   const yard = description.map((line) => /^P[AÁ]TIO:\s*(.+)$/i.exec(line)?.[1]?.trim()).find(Boolean) ?? null;
-  const inside = plain(/\(([^)]*)\)/.exec(yard ?? "")?.[1] ?? "");
-  const withState = /^(.+?)\s*[-/]\s*([A-Za-z]{2})$/.exec(inside);
-  const state = withState?.[2] ? stateCode(withState[2]) : null;
-  const place =
-    withState?.[1] && state
-      ? { city: withState[1].trim(), state }
-      : normalizePlaceName(inside) === "BAYEUX"
-        ? { city: inside, state: "PB" }
-        : { city: null, state: null };
-  return { yardName: yard === null ? null : plain(yard), ...place, address: null };
+  if (yard !== null) {
+    const inside = plain(/\(([^)]*)\)/.exec(yard)?.[1] ?? "");
+    const withState = /^(.+?)\s*[-/]\s*([A-Za-z]{2})$/.exec(inside);
+    const state = withState?.[2] ? stateCode(withState[2]) : null;
+    const place =
+      withState?.[1] && state
+        ? { city: withState[1].trim(), state }
+        : normalizePlaceName(inside) === "BAYEUX"
+          ? { city: inside, state: "PB" }
+          : { city: null, state: null };
+    return { yardName: plain(yard), ...place, address: null };
+  }
+  const locationLine =
+    description.map((line) => /^LOCALIZA[CÇ][AÃ]O:\s*(.+)$/i.exec(line)?.[1]?.trim()).find(Boolean) ?? null;
+  if (locationLine !== null) {
+    const withState = /^(.+?)\s*[-/]\s*([A-Za-z]{2})$/.exec(plain(locationLine));
+    const state = withState?.[2] ? stateCode(withState[2]) : null;
+    if (withState?.[1] && state) {
+      return { yardName: null, city: withState[1].trim(), state, address: null };
+    }
+  }
+  return { yardName: null, city: null, state: null, address: null };
 }
 
-/** "RENAULT / KWID … 2022/2023 - PRETO": a cor depois do hífen na linha do veículo. */
+/** Cor do veículo: "Cor: Prata" ou após o hífen na linha do veículo ("RENAULT / KWID … 2022/2023 - PRETO"). */
 function colorOf(description: readonly string[]): string | null {
+  for (const line of description) {
+    const labeled = /^COR:\s*([\p{L} ]+)$/iu.exec(line.trim())?.[1];
+    if (labeled) return nonEmpty(labeled);
+  }
   for (const line of description) {
     const color = /\d{4}\/\d{4}\s+-\s+([\p{L} ]+)$/u.exec(line)?.[1] ?? /\s-\s([\p{L}]+)$/u.exec(line)?.[1];
     if (color && !line.includes(":")) return nonEmpty(color);
@@ -281,7 +324,7 @@ function colorOf(description: readonly string[]): string | null {
 
 function keyOf(description: readonly string[]): boolean | null {
   const text = normalizeNotes(description.join(" "));
-  const answer = /POSSUI CHAVE:\s*(SIM|NAO)\b/.exec(text)?.[1];
+  const answer = /(?:POSSUI\s+)?CHAVE:\s*(SIM|NAO)\b/.exec(text)?.[1];
   return answer === undefined ? null : answer === "SIM";
 }
 

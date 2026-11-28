@@ -2,6 +2,7 @@ import { detranMgSource } from "./detran-mg";
 import { detranScSource } from "./detran-sc";
 import { freitasSource } from "./freitas";
 import { lanceCertoSource } from "./lance-certo";
+import { leilaoBrasilSource } from "./leilao-brasil";
 import { leilaoOnlineSource } from "./leilao-online";
 import { leiloSource } from "./leilo";
 import { leiloesFreireSource } from "./leiloes-freire";
@@ -25,4 +26,5 @@ export const SOURCES: readonly SourceAdapter[] = [
   leiloesPbSource,
   leiloesFreireSource,
   lanceCertoSource,
+  leilaoBrasilSource,
 ];
