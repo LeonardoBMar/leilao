@@ -108,7 +108,8 @@ function NavList({
   const groupId = useId();
   const systemListId = useId();
   const isAdmin = useSyncExternalStore(subscribeAdminRole, getAdminRoleSnapshot, getAdminRoleServerSnapshot);
-  const isPreferencesActive = pathname === "/sistema/preferencias";
+  const isPreferencesActive =
+    pathname !== null && (pathname === "/sistema/preferencias" || pathname.startsWith("/sistema/preferencias/"));
   const isSystemActive =
     pathname !== null && !isPreferencesActive && (pathname === "/sistema" || pathname.startsWith("/sistema/"));
   const [systemOpenOverride, setSystemOpenOverride] = useState<{ pathname: string | null; open: boolean } | null>(null);
@@ -218,159 +219,69 @@ function NavList({
         {!collapsed ? (
           <p className="px-2.5 pb-0.5 font-mono text-overline font-medium text-muted uppercase">Configurações</p>
         ) : null}
-        <Tooltip delayDuration={180} open={collapsed ? undefined : false}>
-          <TooltipTrigger asChild>
-            <Link
-              href="/sistema/preferencias"
-              onClick={() => onNavigate?.()}
-              aria-current={isPreferencesActive ? "page" : undefined}
-              className={cn(
-                "group relative flex h-10 items-center gap-2.5 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 lg:h-9 pointer-coarse:h-11",
-                isPreferencesActive
-                  ? "font-semibold text-foreground"
-                  : "hover:bg-primary-subtle/70 hover:text-foreground",
-              )}
-            >
-              {isPreferencesActive ? (
-                <m.span
-                  aria-hidden="true"
-                  layoutId="nav-active-pill"
-                  transition={MOTION_SPRING}
-                  className="pointer-events-none absolute inset-0 rounded-md bg-primary-subtle ring-1 ring-border ring-inset"
-                />
-              ) : null}
-              <SlidersHorizontal
-                aria-hidden="true"
-                strokeWidth={1.75}
-                className={cn(
-                  "relative z-10 size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
-                  isPreferencesActive && "text-foreground",
-                )}
-              />
-              <span className={collapsed ? "sr-only" : "relative z-10 truncate"}>Preferências</span>
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={10}>
-            Preferências
-          </TooltipContent>
-        </Tooltip>
-
-        {!isAdmin ? null : collapsed ? (
-          <DropdownMenu>
-            <Tooltip delayDuration={180}>
+        <ul className="grid gap-0.5">
+          <li>
+            <Tooltip delayDuration={180} open={collapsed ? undefined : false}>
               <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Sistema"
-                    aria-current={isSystemActive ? "true" : undefined}
-                    className={cn(
-                      "group relative flex h-9 w-full items-center gap-2.5 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 pointer-coarse:h-11",
-                      isSystemActive
-                        ? "font-semibold text-foreground"
-                        : "hover:bg-primary-subtle/70 hover:text-foreground",
-                    )}
-                  >
-                    {isSystemActive ? (
-                      <m.span
-                        aria-hidden="true"
-                        layoutId="nav-active-pill"
-                        transition={MOTION_SPRING}
-                        className="pointer-events-none absolute inset-0 rounded-md bg-primary-subtle ring-1 ring-border ring-inset"
-                      />
-                    ) : null}
-                    <Settings
+                <Link
+                  href="/sistema/preferencias"
+                  onClick={() => onNavigate?.()}
+                  aria-current={isPreferencesActive ? "page" : undefined}
+                  className={cn(
+                    "group relative flex h-10 items-center gap-2.5 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 lg:h-9 pointer-coarse:h-11",
+                    isPreferencesActive
+                      ? "font-semibold text-foreground"
+                      : "hover:bg-primary-subtle/70 hover:text-foreground",
+                  )}
+                >
+                  {isPreferencesActive ? (
+                    <m.span
                       aria-hidden="true"
-                      strokeWidth={1.75}
-                      className={cn(
-                        "relative z-10 size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
-                        isSystemActive && "text-foreground",
-                      )}
+                      layoutId="nav-active-pill"
+                      transition={MOTION_SPRING}
+                      className="pointer-events-none absolute inset-0 rounded-md bg-primary-subtle ring-1 ring-border ring-inset"
                     />
-                  </button>
-                </DropdownMenuTrigger>
+                  ) : null}
+                  <SlidersHorizontal
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className={cn(
+                      "relative z-10 size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
+                      isPreferencesActive && "text-foreground",
+                    )}
+                  />
+                  <span className={collapsed ? "sr-only" : "relative z-10 truncate"}>Preferências</span>
+                </Link>
               </TooltipTrigger>
               <TooltipContent side="right" sideOffset={10}>
-                Sistema
+                Preferências
               </TooltipContent>
             </Tooltip>
-            <DropdownMenuContent side="right" align="end" sideOffset={10} className="w-48">
-              <DropdownMenuLabel className="text-overline font-medium text-muted">Sistema</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {SYSTEM_NAV_ITEMS.map(({ href, label, icon: SubIcon }) => {
-                const isSubActive =
-                  href === "/sistema"
-                    ? pathname === href
-                    : pathname === href || (pathname?.startsWith(`${href}/`) ?? false);
-                return (
-                  <DropdownMenuItem key={href} asChild>
-                    <Link
-                      href={href}
-                      onClick={() => onNavigate?.()}
-                      aria-current={isSubActive ? "page" : undefined}
-                      className={cn(isSubActive && "font-semibold text-foreground")}
-                    >
-                      <SubIcon aria-hidden="true" className="text-muted" />
-                      {label}
-                    </Link>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <div className="grid gap-1">
-            <button
-              type="button"
-              onClick={() => setSystemOpenOverride({ pathname, open: !systemOpen })}
-              aria-expanded={systemOpen}
-              aria-controls={systemListId}
-              aria-current={isSystemActive && !systemOpen ? "true" : undefined}
-              className={cn(
-                "group relative flex h-10 w-full items-center gap-2.5 overflow-clip rounded-md px-2.5 text-left text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color] duration-150 ease-[var(--ease-out)] outline-none hover:bg-primary-subtle/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent motion-reduce:transition-none lg:h-9 pointer-coarse:h-11",
-                isSystemActive && "font-semibold text-foreground",
-              )}
-            >
-              <Settings
-                aria-hidden="true"
-                strokeWidth={1.75}
-                className={cn(
-                  "size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
-                  isSystemActive && "text-foreground",
-                )}
-              />
-              <span className="min-w-0 flex-1 truncate">Sistema</span>
-              <ChevronRight
-                aria-hidden="true"
-                strokeWidth={1.75}
-                className={cn(
-                  "size-3.5 shrink-0 text-muted-subtle transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none",
-                  systemOpen && "rotate-90",
-                )}
-              />
-            </button>
+          </li>
+        </ul>
 
-            {systemOpen ? (
-              <ul id={systemListId} className="ml-4.5 grid gap-0.5 border-l border-border pl-3">
-                {SYSTEM_NAV_ITEMS.map(({ href, label, icon: SubIcon }) => {
-                  const isSubActive =
-                    href === "/sistema"
-                      ? pathname === href
-                      : pathname === href || (pathname?.startsWith(`${href}/`) ?? false);
-                  return (
-                    <li key={href}>
-                      <Link
-                        href={href}
-                        onClick={() => onNavigate?.()}
-                        aria-current={isSubActive ? "page" : undefined}
+        {!isAdmin ? null : (
+          <div className={cn("grid gap-1", !collapsed && "mt-4")}>
+            {!collapsed ? (
+              <p className="px-2.5 pb-0.5 font-mono text-overline font-medium text-muted uppercase">Administração</p>
+            ) : null}
+            {collapsed ? (
+              <DropdownMenu>
+                <Tooltip delayDuration={180}>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="Sistema"
+                        aria-current={isSystemActive ? "true" : undefined}
                         className={cn(
-                          "group relative flex h-10 items-center gap-2 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent motion-reduce:transition-none lg:h-8 pointer-coarse:h-11",
-                          isSubActive
+                          "group relative flex h-9 w-full items-center gap-2.5 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color,transform] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 pointer-coarse:h-11",
+                          isSystemActive
                             ? "font-semibold text-foreground"
                             : "hover:bg-primary-subtle/70 hover:text-foreground",
                         )}
                       >
-                        {isSubActive ? (
+                        {isSystemActive ? (
                           <m.span
                             aria-hidden="true"
                             layoutId="nav-active-pill"
@@ -378,21 +289,122 @@ function NavList({
                             className="pointer-events-none absolute inset-0 rounded-md bg-primary-subtle ring-1 ring-border ring-inset"
                           />
                         ) : null}
-                        <SubIcon
+                        <Settings
                           aria-hidden="true"
                           strokeWidth={1.75}
                           className={cn(
-                            "relative z-10 size-3.5 shrink-0 text-muted-subtle group-hover:text-foreground",
-                            isSubActive && "text-foreground",
+                            "relative z-10 size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
+                            isSystemActive && "text-foreground",
                           )}
                         />
-                        <span className="relative z-10 truncate">{label}</span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
+                      </button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="right" sideOffset={10}>
+                    Sistema
+                  </TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent side="right" align="end" sideOffset={10} className="w-48">
+                  <DropdownMenuLabel className="text-overline font-medium text-muted">Sistema</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {SYSTEM_NAV_ITEMS.map(({ href, label, icon: SubIcon }) => {
+                    const isSubActive =
+                      href === "/sistema"
+                        ? pathname === href
+                        : pathname === href || (pathname?.startsWith(`${href}/`) ?? false);
+                    return (
+                      <DropdownMenuItem key={href} asChild>
+                        <Link
+                          href={href}
+                          onClick={() => onNavigate?.()}
+                          aria-current={isSubActive ? "page" : undefined}
+                          className={cn(isSubActive && "font-semibold text-foreground")}
+                        >
+                          <SubIcon aria-hidden="true" className="text-muted" />
+                          {label}
+                        </Link>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <div className="grid gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSystemOpenOverride({ pathname, open: !systemOpen })}
+                  aria-expanded={systemOpen}
+                  aria-controls={systemListId}
+                  aria-current={isSystemActive && !systemOpen ? "true" : undefined}
+                  className={cn(
+                    "group relative flex h-10 w-full items-center gap-2.5 overflow-clip rounded-md px-2.5 text-left text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color] duration-150 ease-[var(--ease-out)] outline-none hover:bg-primary-subtle/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent motion-reduce:transition-none lg:h-9 pointer-coarse:h-11",
+                    isSystemActive && "font-semibold text-foreground",
+                  )}
+                >
+                  <Settings
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className={cn(
+                      "size-4 shrink-0 text-muted-subtle transition-colors duration-120 group-hover:text-foreground motion-reduce:transition-none",
+                      isSystemActive && "text-foreground",
+                    )}
+                  />
+                  <span className="min-w-0 flex-1 truncate">Sistema</span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-subtle transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none",
+                      systemOpen && "rotate-90",
+                    )}
+                  />
+                </button>
+
+                {systemOpen ? (
+                  <ul id={systemListId} className="ml-4.5 grid gap-0.5 border-l border-border pl-3">
+                    {SYSTEM_NAV_ITEMS.map(({ href, label, icon: SubIcon }) => {
+                      const isSubActive =
+                        href === "/sistema"
+                          ? pathname === href
+                          : pathname === href || (pathname?.startsWith(`${href}/`) ?? false);
+                      return (
+                        <li key={href}>
+                          <Link
+                            href={href}
+                            onClick={() => onNavigate?.()}
+                            aria-current={isSubActive ? "page" : undefined}
+                            className={cn(
+                              "group relative flex h-10 items-center gap-2 overflow-clip rounded-md px-2.5 text-label font-medium whitespace-nowrap text-foreground-secondary transition-[background-color,color] duration-150 ease-[var(--ease-out)] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-2 focus-visible:outline-transparent motion-reduce:transition-none lg:h-8 pointer-coarse:h-11",
+                              isSubActive
+                                ? "font-semibold text-foreground"
+                                : "hover:bg-primary-subtle/70 hover:text-foreground",
+                            )}
+                          >
+                            {isSubActive ? (
+                              <m.span
+                                aria-hidden="true"
+                                layoutId="nav-active-pill"
+                                transition={MOTION_SPRING}
+                                className="pointer-events-none absolute inset-0 rounded-md bg-primary-subtle ring-1 ring-border ring-inset"
+                              />
+                            ) : null}
+                            <SubIcon
+                              aria-hidden="true"
+                              strokeWidth={1.75}
+                              className={cn(
+                                "relative z-10 size-3.5 shrink-0 text-muted-subtle group-hover:text-foreground",
+                                isSubActive && "text-foreground",
+                              )}
+                            />
+                            <span className="relative z-10 truncate">{label}</span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </div>
+            )}
           </div>
         )}
       </div>

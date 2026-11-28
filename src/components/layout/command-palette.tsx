@@ -245,9 +245,9 @@ const DESTINATIONS: readonly CommandDestination[] = [
   {
     id: "/sistema/preferencias",
     href: "/sistema/preferencias",
-    label: "Sistema — Preferências",
-    group: "Sistema",
-    keywords: "preferencias regiao cidade raio margem guincho premissas padrao",
+    label: "Preferências",
+    group: "Navegação",
+    keywords: "preferencias configuracoes regiao cidade raio margem guincho premissas padrao",
     icon: SlidersHorizontal,
   },
 ];
@@ -305,13 +305,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   const visibleDestinations = isAdmin
     ? DESTINATIONS
-    : DESTINATIONS.flatMap((item) => {
-        if (item.href === "/sistema" || item.href === "/sistema/fipe") return [];
-        if (item.href === "/sistema/preferencias") {
-          return [{ ...item, label: "Preferências", group: "Navegação" as const }];
-        }
-        return [item];
-      });
+    : DESTINATIONS.filter((item) => item.href !== "/sistema" && item.href !== "/sistema/fipe");
 
   const trimmedQuery = query.trim();
   const normalized = normalizeCommandText(trimmedQuery);
@@ -331,16 +325,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     : [];
   const recentHrefs = new Set(recentDestinations.map((item) => item.href).filter(Boolean));
 
-  // Sem consulta digitada, exibe destinos principais, Preferências (em Navegação) e ações (sub-rotas entram ao digitar).
-  const defaultDestinations = visibleDestinations
-    .filter(
-      (item) =>
-        (item.group === "Navegação" || item.group === "Ações" || item.href === "/sistema/preferencias") &&
-        (!item.href || !recentHrefs.has(item.href)),
-    )
-    .map((item) =>
-      item.href === "/sistema/preferencias" ? { ...item, label: "Preferências", group: "Navegação" as const } : item,
-    );
+  // Sem consulta digitada, exibe destinos principais (incluindo Preferências) e ações (sub-rotas entram ao digitar).
+  const defaultDestinations = visibleDestinations.filter(
+    (item) => (item.group === "Navegação" || item.group === "Ações") && (!item.href || !recentHrefs.has(item.href)),
+  );
   const filteredDestinations = normalized
     ? visibleDestinations.filter((item) => matchesCommandQuery([item.label, item.keywords, item.group], normalized))
     : defaultDestinations;

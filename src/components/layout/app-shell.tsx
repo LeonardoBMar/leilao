@@ -30,7 +30,6 @@ import {
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
-import { getAdminRoleServerSnapshot, getAdminRoleSnapshot, subscribeAdminRole } from "./admin-role-store";
 import { Brand } from "./brand";
 import { CommandPalette } from "./command-palette";
 import {
@@ -61,13 +60,9 @@ function resolveLotBreadcrumb(pathname: string, commandItems: readonly QuickJump
   return lotSegment ? lotSegment.toUpperCase() : null;
 }
 
-function resolveRouteContext(
-  pathname: string | null,
-  isAdmin: boolean,
-  commandItems: readonly QuickJumpItem[],
-): RouteContext | null {
+function resolveRouteContext(pathname: string | null, commandItems: readonly QuickJumpItem[]): RouteContext | null {
   if (!pathname) return null;
-  if (pathname === "/sistema/preferencias" && !isAdmin) {
+  if (pathname === "/sistema/preferencias" || pathname.startsWith("/sistema/preferencias/")) {
     return {
       section: "Preferências",
       sectionHref: "/sistema/preferencias",
@@ -76,12 +71,7 @@ function resolveRouteContext(
     };
   }
   if (pathname === "/sistema" || pathname.startsWith("/sistema/")) {
-    const detail =
-      pathname === "/sistema/fipe"
-        ? "Correções FIPE"
-        : pathname === "/sistema/preferencias"
-          ? "Preferências"
-          : "Coleta";
+    const detail = pathname === "/sistema/fipe" ? "Correções FIPE" : "Coleta";
     return {
       section: "Sistema",
       sectionHref: "/sistema",
@@ -125,13 +115,12 @@ function resolveRouteContext(
 
 function HeaderRouteContext() {
   const pathname = usePathname();
-  const isAdmin = useSyncExternalStore(subscribeAdminRole, getAdminRoleSnapshot, getAdminRoleServerSnapshot);
   const commandItems = useSyncExternalStore(
     subscribeCommandItems,
     getCommandItemsSnapshot,
     getCommandItemsServerSnapshot,
   );
-  const context = resolveRouteContext(pathname, isAdmin, commandItems);
+  const context = resolveRouteContext(pathname, commandItems);
   if (!context) return null;
 
   const SectionIcon = context.icon;
