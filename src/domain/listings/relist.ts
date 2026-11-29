@@ -1,7 +1,7 @@
 import type { Cents } from "../money";
 import type { DamageLevel } from "./condition";
 import { fuelOf } from "./criteria";
-import { normalizePlaceName } from "./place";
+import { normalizePlaceName, stateCode } from "./place";
 import type { ListingStatus } from "./types";
 
 /**
@@ -104,7 +104,17 @@ export function isRelistEligible(
 }
 
 /** Data de referência de um anúncio para ordenação cronológica e janela de busca. */
-export function relistReferenceDate(record: Pick<RelistRecord, "endsAt" | "lastSeenAt" | "firstSeenAt">): Date {
+export function relistReferenceDate(
+  record: Pick<RelistRecord, "status" | "endsAt" | "lastSeenAt" | "firstSeenAt">,
+): Date {
+  // Lote retirado antes do fim previsto usa `lastSeenAt` para não exibir data futura como "hoje".
+  if (
+    record.status === "withdrawn" &&
+    record.endsAt !== null &&
+    record.endsAt.getTime() > record.lastSeenAt.getTime()
+  ) {
+    return record.lastSeenAt;
+  }
   return record.endsAt ?? record.lastSeenAt ?? record.firstSeenAt;
 }
 
@@ -148,9 +158,28 @@ export function matchesRelistCandidate(
   if (candidateRef.getTime() >= targetRef.getTime()) return false;
   if (candidateRef.getTime() < relistLookbackCutoff(targetRef, lookbackDays).getTime()) return false;
 
-  // Anúncio ainda aberto só conta se já encerrou antes do alvo surgir (ex.: coletor não finalizou).
+  // Sem `auctionExternalId` em algum lado, rejeita mesmo nome de pregão em datas quase simultâneas (≤ 2 dias).
+  if (target.auctionExternalId === null || candidate.auctionExternalId === null) {
+    const targetAuction = normalizedText(target.auctionName);
+    const candidateAuction = normalizedText(candidate.auctionName);
+    if (
+      targetAuction !== null &&
+      candidateAuction !== null &&
+      targetAuction === candidateAuction &&
+      targetRef.getTime() - candidateRef.getTime() <= 2 * DAY_MS
+    ) {
+      return false;
+    }
+  }
+
+  // Bloqueia lotes simultâneos: se o candidato ainda não havia encerrado quando o alvo surgiu, são dois veículos
+  // coexistindo (exceção: `withdrawn` pode ser retirado antes do `endsAt` original e republicado em seguida).
   if (candidate.status === "open") {
     if (candidate.endsAt === null || candidate.endsAt.getTime() >= target.firstSeenAt.getTime()) {
+      return false;
+    }
+  } else if (candidate.status !== "withdrawn") {
+    if (candidate.endsAt !== null && candidate.endsAt.getTime() >= target.firstSeenAt.getTime()) {
       return false;
     }
   }
@@ -235,6 +264,13 @@ function hasLocation(record: Pick<RelistRecord, "municipalityId" | "city" | "yar
 }
 
 function matchesLocation(target: RelistRecord, candidate: RelistRecord): boolean {
+  // Divergência explícita de UF sempre veta, mesmo quando o nome do pátio coincide (ex.: "Pátio Central" SP vs PR).
+  const targetState = normalizedState(target.state);
+  const candidateState = normalizedState(candidate.state);
+  if (targetState !== null && candidateState !== null && targetState !== candidateState) {
+    return false;
+  }
+
   let comparedAny = false;
 
   // Se ambos informam pátio, precisam coincidir (diferencia pátios distintos na mesma cidade).
@@ -245,7 +281,7 @@ function matchesLocation(target: RelistRecord, candidate: RelistRecord): boolean
     comparedAny = true;
   }
 
-  // Município IBGE tem precedência sobre texto livre de cidade/UF.
+  // Município IBGE tem precedência sobre texto livre de cidade.
   if (target.municipalityId !== null && candidate.municipalityId !== null) {
     if (target.municipalityId !== candidate.municipalityId) return false;
     comparedAny = true;
@@ -254,9 +290,6 @@ function matchesLocation(target: RelistRecord, candidate: RelistRecord): boolean
     const candidateCity = normalizedText(candidate.city);
     if (targetCity !== null && candidateCity !== null) {
       if (targetCity !== candidateCity) return false;
-      const targetState = normalizedText(target.state);
-      const candidateState = normalizedText(candidate.state);
-      if (targetState !== null && candidateState !== null && targetState !== candidateState) return false;
       comparedAny = true;
     }
   }
@@ -281,8 +314,8 @@ function hasConflictingAttribute(target: RelistRecord, candidate: RelistRecord):
   const candidateFuel = fuelOf(candidate.fuel);
   if (targetFuel !== null && candidateFuel !== null && targetFuel !== candidateFuel) return true;
 
-  const targetFipe = normalizedText(target.fipeCode);
-  const candidateFipe = normalizedText(candidate.fipeCode);
+  const targetFipe = normalizedFipeCode(target.fipeCode);
+  const candidateFipe = normalizedFipeCode(candidate.fipeCode);
   if (targetFipe !== null && candidateFipe !== null && targetFipe !== candidateFipe) return true;
 
   const targetSeller = normalizedText(target.sellerName);
@@ -296,6 +329,17 @@ function normalizedText(value: string | null): string | null {
   if (value === null) return null;
   const normalized = normalizePlaceName(value);
   return normalized === "" ? null : normalized;
+}
+
+function normalizedState(value: string | null): string | null {
+  if (value === null) return null;
+  return stateCode(value) ?? normalizedText(value);
+}
+
+function normalizedFipeCode(value: string | null): string | null {
+  if (value === null) return null;
+  const compact = value.replace(/[\s-]+/g, "").toUpperCase();
+  return compact === "" ? null : compact;
 }
 
 function nonEmpty(value: string | null): boolean {

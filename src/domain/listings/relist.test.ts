@@ -149,7 +149,7 @@ describe("matchesRelistCandidate", () => {
     expect(matchesRelistCandidate(target, makePrevious())).toBe(true);
   });
 
-  it("rejeita candidatos posteriores, simultâneos ainda abertos ou fora da janela de 180 dias", () => {
+  it("rejeita candidatos posteriores, simultâneos ou fora da janela de 180 dias", () => {
     const targetEnd = new Date("2026-12-01T14:00:00Z");
     const target = makeRecord({ endsAt: targetEnd });
     const tooOld = new Date(targetEnd.getTime() - (RELIST_LOOKBACK_DAYS + 1) * 24 * 60 * 60 * 1000);
@@ -158,6 +158,87 @@ describe("matchesRelistCandidate", () => {
     expect(
       matchesRelistCandidate(target, makePrevious({ status: "open", endsAt: new Date("2026-11-30T14:00:00Z") })),
     ).toBe(false);
+    // Mesmo encerrado (`unsold`), se ainda estava aberto quando o alvo surgiu, são dois lotes simultâneos.
+    expect(
+      matchesRelistCandidate(
+        target,
+        makePrevious({
+          status: "unsold",
+          endsAt: new Date("2026-11-26T14:00:00Z"),
+        }),
+      ),
+    ).toBe(false);
+    // Sem auctionExternalId, mesmo nome de pregão em datas quase simultâneas é rejeitado.
+    expect(
+      matchesRelistCandidate(
+        makeRecord({
+          auctionExternalId: null,
+          auctionName: "Leilão SP 29/11",
+          firstSeenAt: new Date("2026-11-29T10:00:00Z"),
+        }),
+        makePrevious({
+          auctionExternalId: null,
+          auctionName: "LEILAO SP 29/11",
+          endsAt: new Date("2026-11-30T14:00:00Z"),
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("aceita candidato aberto já expirado antes do alvo surgir e retirado antes do fim previsto", () => {
+    const target = makeRecord({ firstSeenAt: new Date("2026-11-25T10:00:00Z") });
+    expect(
+      matchesRelistCandidate(
+        target,
+        makePrevious({
+          status: "open",
+          endsAt: new Date("2026-11-20T14:00:00Z"),
+        }),
+      ),
+    ).toBe(true);
+
+    const withdrawnEarly = makePrevious({
+      status: "withdrawn",
+      lastSeenAt: new Date("2026-11-20T12:00:00Z"),
+      endsAt: new Date("2026-12-02T14:00:00Z"),
+    });
+    expect(matchesRelistCandidate(target, withdrawnEarly)).toBe(true);
+    const history = detectRelistHistory(target, [withdrawnEarly], NOW);
+    expect(history?.latest.occurredAt).toEqual(new Date("2026-11-20T12:00:00Z"));
+  });
+
+  it("veta UF diferente mesmo com pátio homônimo e aceita UF por extenso ou FIPE sem hífen", () => {
+    const target = makeRecord({
+      municipalityId: 3550308,
+      city: null,
+      state: "SP",
+      yardName: "Pátio Central",
+      fipeCode: "015165-3",
+    });
+    expect(
+      matchesRelistCandidate(
+        target,
+        makePrevious({
+          municipalityId: null,
+          city: "Curitiba",
+          state: "PR",
+          yardName: "Pátio Central",
+        }),
+      ),
+    ).toBe(false);
+
+    expect(
+      matchesRelistCandidate(
+        target,
+        makePrevious({
+          municipalityId: null,
+          city: "São Paulo",
+          state: "São Paulo",
+          yardName: "Pátio Central",
+          fipeCode: "0151653",
+        }),
+      ),
+    ).toBe(true);
   });
 });
 

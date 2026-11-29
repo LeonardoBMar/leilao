@@ -50,5 +50,33 @@ describe("relist-labels", () => {
       }),
     );
     expect(noBid).toMatch(/^Sem lance a R\$\s?35\.000,00 há 21 dias$/);
+
+    const withBid = formatRelistAppearanceSummary(
+      makeAppearance({
+        status: "unsold",
+        outcomeKind: "unsold_with_bid",
+        lastBid: cents(38_000_00),
+        daysAgo: 1,
+      }),
+    );
+    expect(withBid).toMatch(/^Sem arrematação em R\$\s?38\.000,00 ontem$/);
+
+    expect(
+      formatRelistAppearanceSummary(
+        makeAppearance({ status: "withdrawn", outcomeKind: "withdrawn", lastBid: null, daysAgo: 0 }),
+      ),
+    ).toBe("Retirado do pregão hoje");
+
+    expect(
+      formatRelistAppearanceSummary(
+        makeAppearance({ status: "sold", outcomeKind: "sold_relisted", lastBid: cents(45_000_00), daysAgo: 18 }),
+      ),
+    ).toMatch(/^Constou vendido por R\$\s?45\.000,00 \(relistado\) há 18 dias$/);
+
+    expect(
+      formatRelistAppearanceSummary(
+        makeAppearance({ status: "unknown", outcomeKind: "unknown", lastBid: null, daysAgo: 5 }),
+      ),
+    ).toBe("Encerrado sem desfecho há 5 dias");
   });
 });
