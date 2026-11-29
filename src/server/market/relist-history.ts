@@ -1,5 +1,8 @@
 import "server-only";
 
+import { cache } from "react";
+
+import type { DamageLevel } from "@/domain/listings/condition";
 import {
   detectRelistHistory,
   isRelistEligible,
@@ -88,9 +91,53 @@ export function toRelistRecord(row: RelistListingRow): RelistRecord {
   };
 }
 
+type KmWindow = {
+  minKm: number;
+  maxKm: number;
+  earliestCutoff: Date;
+  latestRef: Date;
+};
+
+type BucketGroup = {
+  sourceId: string;
+  vehicleKey: string;
+  modelYear: number;
+  damageLevel: DamageLevel | null;
+  windows: KmWindow[];
+};
+
+/** Mescla apenas janelas de km sobrepostas para manter cada range scan estreito no índice. */
+function mergeKmWindows(windows: readonly KmWindow[]): KmWindow[] {
+  if (windows.length <= 1) return [...windows];
+  const sorted = [...windows].sort((a, b) => a.minKm - b.minKm);
+  const first = sorted[0];
+  if (!first) return [];
+  const merged: KmWindow[] = [{ ...first }];
+
+  for (let index = 1; index < sorted.length; index += 1) {
+    const current = sorted[index];
+    const last = merged[merged.length - 1];
+    if (!current || !last) continue;
+    if (current.minKm <= last.maxKm) {
+      if (current.maxKm > last.maxKm) last.maxKm = current.maxKm;
+      if (current.earliestCutoff.getTime() < last.earliestCutoff.getTime()) {
+        last.earliestCutoff = current.earliestCutoff;
+      }
+      if (current.latestRef.getTime() > last.latestRef.getTime()) {
+        last.latestRef = current.latestRef;
+      }
+    } else {
+      merged.push({ ...current });
+    }
+  }
+
+  return merged;
+}
+
 /**
  * Busca em batch o histórico de reaparições anteriores para um conjunto de anúncios da mesma página/tela.
- * Executa no máximo 1 query no banco, aproveitando o índice parcial `listings_relist_lookup_idx`.
+ * Executa no máximo 1 query no banco, aproveitando o índice parcial `listings_relist_lookup_idx` com faixas estreitas
+ * de quilometragem (apenas intervalos sobrepostos são fundidos) e filtro de `damageLevel`.
  */
 export async function findRelistHistories(
   rows: readonly RelistListingRow[],
@@ -102,56 +149,64 @@ export async function findRelistHistories(
   const eligible = rows.map(toRelistRecord).filter(isRelistEligible);
   if (eligible.length === 0) return result;
 
-  // Agrupa por (sourceId, vehicleKey, modelYear) e calcula a faixa estreita de km e o corte temporal.
-  type BucketBounds = {
-    sourceId: string;
-    vehicleKey: string;
-    modelYear: number;
-    minKm: number;
-    maxKm: number;
-    earliestCutoff: Date;
-    latestRef: Date;
-  };
-  const buckets = new Map<string, BucketBounds>();
+  const buckets = new Map<string, BucketGroup>();
 
   for (const record of eligible) {
     if (record.vehicleKey === null || record.modelYear === null || record.mileageKm === null) continue;
-    const key = bucketKey(record.sourceId, record.vehicleKey, record.modelYear);
+    const key = bucketKey(record.sourceId, record.vehicleKey, record.modelYear, record.damageLevel);
     const refDate = relistReferenceDate(record);
-    const cutoff = relistLookbackCutoff(refDate, RELIST_LOOKBACK_DAYS);
-    const lowKm = Math.max(1, record.mileageKm - RELIST_MAX_MILEAGE_DIFF_KM);
-    const highKm = record.mileageKm + RELIST_MAX_MILEAGE_DIFF_KM;
+    const window: KmWindow = {
+      minKm: Math.max(1, record.mileageKm - RELIST_MAX_MILEAGE_DIFF_KM),
+      maxKm: record.mileageKm + RELIST_MAX_MILEAGE_DIFF_KM,
+      earliestCutoff: relistLookbackCutoff(refDate, RELIST_LOOKBACK_DAYS),
+      latestRef: refDate,
+    };
 
-    const current = buckets.get(key);
-    if (!current) {
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.windows.push(window);
+    } else {
       buckets.set(key, {
         sourceId: record.sourceId,
         vehicleKey: record.vehicleKey,
         modelYear: record.modelYear,
-        minKm: lowKm,
-        maxKm: highKm,
-        earliestCutoff: cutoff,
-        latestRef: refDate,
+        damageLevel: record.damageLevel,
+        windows: [window],
       });
-    } else {
-      if (lowKm < current.minKm) current.minKm = lowKm;
-      if (highKm > current.maxKm) current.maxKm = highKm;
-      if (cutoff.getTime() < current.earliestCutoff.getTime()) current.earliestCutoff = cutoff;
-      if (refDate.getTime() > current.latestRef.getTime()) current.latestRef = refDate;
     }
   }
 
   if (buckets.size === 0) return result;
 
-  const orClauses: Prisma.ListingWhereInput[] = Array.from(buckets.values()).map((bucket) => ({
-    sourceId: bucket.sourceId,
-    vehicleKey: bucket.vehicleKey,
-    modelYear: bucket.modelYear,
-    mileageKm: { gte: bucket.minKm, lte: bucket.maxKm },
-    // Filtro grosseiro no banco; a janela exata por alvo é validada em `matchesRelistCandidate`.
-    lastSeenAt: { gte: bucket.earliestCutoff },
-    firstSeenAt: { lt: bucket.latestRef },
-  }));
+  const orClauses: Prisma.ListingWhereInput[] = [];
+  for (const bucket of buckets.values()) {
+    for (const range of mergeKmWindows(bucket.windows)) {
+      orClauses.push({
+        sourceId: bucket.sourceId,
+        vehicleKey: bucket.vehicleKey,
+        modelYear: bucket.modelYear,
+        damageLevel: bucket.damageLevel,
+        mileageKm: { gte: range.minKm, lte: range.maxKm },
+        // Pré-filtro temporal alinhado ao superset de `relistReferenceDate` (evita descartar candidatos válidos).
+        AND: [
+          {
+            OR: [
+              { endsAt: { gte: range.earliestCutoff } },
+              { endsAt: null, lastSeenAt: { gte: range.earliestCutoff } },
+              { status: "withdrawn", lastSeenAt: { gte: range.earliestCutoff } },
+            ],
+          },
+          {
+            OR: [
+              { endsAt: { lt: range.latestRef } },
+              { endsAt: null, lastSeenAt: { lt: range.latestRef } },
+              { status: "withdrawn", lastSeenAt: { lt: range.latestRef } },
+            ],
+          },
+        ],
+      });
+    }
+  }
 
   const candidateRows = await db.listing.findMany({
     where: { OR: orClauses },
@@ -162,7 +217,7 @@ export async function findRelistHistories(
   for (const row of candidateRows) {
     const record = toRelistRecord(row);
     if (record.vehicleKey === null || record.modelYear === null) continue;
-    const key = bucketKey(record.sourceId, record.vehicleKey, record.modelYear);
+    const key = bucketKey(record.sourceId, record.vehicleKey, record.modelYear, record.damageLevel);
     const list = candidatesByBucket.get(key);
     if (list) list.push(record);
     else candidatesByBucket.set(key, [record]);
@@ -170,7 +225,7 @@ export async function findRelistHistories(
 
   for (const target of eligible) {
     if (target.vehicleKey === null || target.modelYear === null) continue;
-    const key = bucketKey(target.sourceId, target.vehicleKey, target.modelYear);
+    const key = bucketKey(target.sourceId, target.vehicleKey, target.modelYear, target.damageLevel);
     const candidates = candidatesByBucket.get(key);
     if (!candidates || candidates.length === 0) continue;
     const history = detectRelistHistory(target, candidates, now);
@@ -180,16 +235,26 @@ export async function findRelistHistories(
   return result;
 }
 
-/** Atalho para um único anúncio (ficha do lote e tela de análise). */
-export async function findRelistHistory(
-  row: RelistListingRow | null,
-  now: Date = new Date(),
-): Promise<RelistHistory | null> {
-  if (!row) return null;
-  const histories = await findRelistHistories([row], now);
-  return histories.get(row.id) ?? null;
+/**
+ * Mapa por requisição (React.cache) para evitar query duplicada quando `getLot` e `getAnalysis`
+ * consultam o mesmo `listing` na mesma rota (ex.: `/lotes/[id]/dossie`), sem refazer `findUnique`.
+ */
+const requestRelistCache = cache(() => new Map<string, Promise<RelistHistory | null>>());
+
+/** Atalho para um único anúncio (ficha do lote e tela de análise), deduplicado por requisição. */
+export function findRelistHistory(row: RelistListingRow | null, now: Date = new Date()): Promise<RelistHistory | null> {
+  if (!row) return Promise.resolve(null);
+  if (!isRelistEligible(toRelistRecord(row))) return Promise.resolve(null);
+
+  const store = requestRelistCache();
+  const cached = store.get(row.id);
+  if (cached) return cached;
+
+  const pending = findRelistHistories([row], now).then((histories) => histories.get(row.id) ?? null);
+  store.set(row.id, pending);
+  return pending;
 }
 
-function bucketKey(sourceId: string, vehicleKey: string, modelYear: number): string {
-  return `${sourceId}|${vehicleKey}|${modelYear}`;
+function bucketKey(sourceId: string, vehicleKey: string, modelYear: number, damageLevel: DamageLevel | null): string {
+  return `${sourceId}|${vehicleKey}|${modelYear}|${damageLevel ?? "none"}`;
 }
