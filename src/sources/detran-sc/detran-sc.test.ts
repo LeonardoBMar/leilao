@@ -7,6 +7,7 @@ import { listingContractProblems } from "../shared/contract";
 import type { FetchOutcome, SourceHttp } from "../types";
 import { detranScSource } from ".";
 import {
+  ASTAVERO_PAGE_SIZE,
   ASTAVERO_SITE_KEYS,
   astaveroListUrl,
   astaveroLotApiUrl,
@@ -59,16 +60,32 @@ describe("parseAstaveroList", () => {
     const parsed = parseAstaveroList(fixture("lotes-maxter.json"), "maxter");
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.value.truncated).toBe(false);
+    expect(parsed.value.totalItems).toBe(10);
+    expect(parsed.value.totalCount).toBe(10);
+    expect(parsed.value.pages).toBeNull();
+    expect(parsed.value.page).toBe(1);
     expect(parsed.value.lots.length).toBeGreaterThan(3);
     expect(parsed.value.lots.every((lot) => lot.auctionId === "6aa1e41d859ddd3983188e07")).toBe(true);
     expect(parsed.value.lots).toContainEqual(LOTS.car.ref);
   });
 
-  it("total maior que a lista é lista cortada; JSON fora do formato é falha", () => {
-    const cut = fixture("lotes-maxter.json").replace('"count": 10,', '"count": 9999,');
-    const parsed = parseAstaveroList(cut, "maxter");
-    expect(parsed.ok && parsed.value.truncated).toBe(true);
+  it("lê paginação explícita (pages e page); JSON fora do formato é falha", () => {
+    const paged = JSON.stringify({
+      erro: false,
+      lotes: [
+        {
+          id: LOTS.car.ref.lotId,
+          leilao: LOTS.car.ref.auctionId,
+          vara: "DEPARTAMENTO ESTADUAL DE TRÂNSITO",
+        },
+      ],
+      pag: { count: 250, pages: 2, page: 1 },
+    });
+    const parsed = parseAstaveroList(paged, "maxter");
+    expect(parsed).toEqual({
+      ok: true,
+      value: { lots: [LOTS.car.ref], totalItems: 1, totalCount: 250, pages: 2, page: 1 },
+    });
     expect(parseAstaveroList("<html>504</html>", "maxter")).toEqual({ ok: false, error: "missing_data" });
     expect(parseAstaveroList('{"lotes":[{"id":1}]}', "maxter")).toEqual({ ok: false, error: "invalid_data" });
   });
@@ -219,12 +236,17 @@ describe("detranScSource", () => {
   it("descobre os lotes do Detran em cada site; site fora do ar deixa a descoberta incompleta", async () => {
     const { http, calls } = fakeHttp({
       [astaveroListUrl("maxter")]: { ok: true, text: fixture("lotes-maxter.json") },
-      [astaveroListUrl("krobel")]: { ok: true, text: '{"erro":false,"lotes":[],"pag":{"count":0}}' },
-      [astaveroListUrl("deltta")]: { ok: true, text: '{"erro":false,"lotes":[],"pag":{"count":0}}' },
+      [astaveroListUrl("krobel")]: { ok: true, text: '{"erro":false,"lotes":[],"pag":{"count":0,"pages":0,"page":1}}' },
+      [astaveroListUrl("deltta")]: { ok: true, text: '{"erro":false,"lotes":[],"pag":{"count":0,"pages":0,"page":1}}' },
       [astaveroListUrl("damiani")]: { ok: false, status: 503, error: "HTTP 503" },
     });
     const discovery = await detranScSource.discover(http, now);
-    expect(calls.map((call) => call.url)).toEqual(ASTAVERO_SITE_KEYS.map(astaveroListUrl));
+    expect(calls).toEqual(
+      ASTAVERO_SITE_KEYS.map((site) => ({
+        url: astaveroListUrl(site),
+        form: { limite: String(ASTAVERO_PAGE_SIZE), page: "1" },
+      })),
+    );
     expect(discovery.complete).toBe(false);
     expect(discovery.errors).toEqual([{ url: astaveroListUrl("damiani"), error: "HTTP 503" }]);
     expect(discovery.listings).toContainEqual({
@@ -232,6 +254,89 @@ describe("detranScSource", () => {
       url: detranScListingUrl(detranScExternalId(LOTS.car.ref)),
       lastModified: null,
     });
+  });
+
+  it("pagina quando o site devolve mais de uma página e elimina duplicados entre páginas", async () => {
+    const empty = { ok: true as const, text: '{"erro":false,"lotes":[],"pag":{"count":0,"pages":0,"page":1}}' };
+    const { http, calls } = fakeHttp({
+      [astaveroListUrl("maxter")]: (form) =>
+        form.page === "1"
+          ? {
+              ok: true,
+              text: JSON.stringify({
+                erro: false,
+                lotes: [
+                  { id: LOTS.car.ref.lotId, leilao: LOTS.car.ref.auctionId, vara: "DEPARTAMENTO ESTADUAL DE TRÂNSITO" },
+                ],
+                pag: { count: 250, pages: 2, page: 1 },
+              }),
+            }
+          : {
+              ok: true,
+              text: JSON.stringify({
+                erro: false,
+                lotes: [
+                  { id: LOTS.car.ref.lotId, leilao: LOTS.car.ref.auctionId, vara: "DEPARTAMENTO ESTADUAL DE TRÂNSITO" },
+                  {
+                    id: LOTS.moto.ref.lotId,
+                    leilao: LOTS.moto.ref.auctionId,
+                    vara: "DEPARTAMENTO ESTADUAL DE TRÂNSITO",
+                  },
+                ],
+                pag: { count: 250, pages: 2, page: 2 },
+              }),
+            },
+      [astaveroListUrl("krobel")]: empty,
+      [astaveroListUrl("deltta")]: empty,
+      [astaveroListUrl("damiani")]: {
+        ok: true,
+        // `count` 1 lote acima do devolvido na última página não é corte quando `pages: 1`.
+        text: JSON.stringify({
+          erro: false,
+          lotes: [{ id: LOTS.sold.ref.lotId, leilao: LOTS.sold.ref.auctionId, vara: "Unicred União" }],
+          pag: { count: 2, pages: 1, page: 1 },
+        }),
+      },
+    });
+    const discovery = await detranScSource.discover(http, now);
+    expect(discovery.complete).toBe(true);
+    expect(discovery.errors).toEqual([]);
+    expect(discovery.listings.map((item) => item.externalId)).toEqual([
+      detranScExternalId(LOTS.car.ref),
+      detranScExternalId(LOTS.moto.ref),
+    ]);
+    expect(calls.filter((call) => call.url === astaveroListUrl("maxter")).map((call) => call.form.page)).toEqual([
+      "1",
+      "2",
+    ]);
+  });
+
+  it("falha com detalhe quando a lista vem cortada sem paginação ou quando o site ignora o número da página", async () => {
+    const empty = { ok: true as const, text: '{"erro":false,"lotes":[],"pag":{"count":0,"pages":0,"page":1}}' };
+    const cut = fixture("lotes-maxter.json").replace('"count": 10,', '"count": 9999,');
+    const { http } = fakeHttp({
+      [astaveroListUrl("maxter")]: { ok: true, text: cut },
+      [astaveroListUrl("krobel")]: empty,
+      [astaveroListUrl("deltta")]: {
+        ok: true,
+        text: '{"erro":false,"lotes":[],"pag":{"count":12,"pages":1,"page":1}}',
+      },
+      [astaveroListUrl("damiani")]: {
+        ok: true,
+        text: JSON.stringify({
+          erro: false,
+          lotes: [{ id: LOTS.sold.ref.lotId, leilao: LOTS.sold.ref.auctionId, vara: "Unicred União" }],
+          pag: { count: 250, pages: 2, page: 1 },
+        }),
+      },
+    });
+    const discovery = await detranScSource.discover(http, now);
+    expect(discovery.complete).toBe(false);
+    expect(discovery.errors).toEqual([
+      { url: astaveroListUrl("maxter"), error: "lista de lotes cortada (10 de 9999)" },
+      { url: astaveroListUrl("deltta"), error: "lista de lotes cortada (0 de 12)" },
+      { url: astaveroListUrl("damiani"), error: "paginação ignorada pelo site (página 2 devolveu 1)" },
+    ]);
   });
 
   it("lê o lote pela consulta do site certo; lote desconhecido é página fora do ar", async () => {

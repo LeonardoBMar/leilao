@@ -16,8 +16,14 @@ export const astaveroListedLotSchema = z.looseObject({
 
 export const astaveroListSchema = z.looseObject({
   lotes: z.array(z.unknown()),
-  /** `count` é o total de lotes; a resposta traz todos de uma vez (sem paginação quando não se pede página). */
-  pag: z.looseObject({ count: z.number().nullish() }).nullish(),
+  /** `count` é o total anunciado; `pages` e `page` vêm preenchidos quando se informa `limite` e `page`. */
+  pag: z
+    .looseObject({
+      count: z.number().nullish(),
+      pages: z.number().nullish(),
+      page: z.number().nullish(),
+    })
+    .nullish(),
 });
 
 const reais = z.number().nonnegative();

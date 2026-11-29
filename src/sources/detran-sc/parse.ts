@@ -70,14 +70,23 @@ function isDetran(vara: string): boolean {
   return plain.startsWith("DEPARTAMENTO ESTADUAL DE TRANSITO") || /\bDETRAN\b/.test(plain);
 }
 
-/**
- * Lotes do Detran-SC na lista de lotes abertos do site. A lista é inteira numa resposta; se o total anunciado for
- * maior do que o que veio, ela está cortada e a descoberta não é completa.
- */
-export function parseAstaveroList(
-  json: string,
-  site: AstaveroSite,
-): Result<{ lots: DetranScLotRef[]; truncated: boolean }, ParseError> {
+export const ASTAVERO_PAGE_SIZE = 200;
+export const ASTAVERO_MAX_PAGES = 50;
+
+export type AstaveroListPage = {
+  lots: DetranScLotRef[];
+  /** Total de itens devolvidos nesta página (todos os comitentes, antes de filtrar pelo Detran). */
+  totalItems: number;
+  /** Total anunciado em `pag.count`, quando informado. */
+  totalCount: number | null;
+  /** Total de páginas anunciado em `pag.pages` quando se pede `limite`; nulo quando o site não pagina. */
+  pages: number | null;
+  /** Número da página devolvida em `pag.page`, quando informado. */
+  page: number | null;
+};
+
+/** Lotes do Detran-SC numa página de `POST /app/lotes` do site. */
+export function parseAstaveroList(json: string, site: AstaveroSite): Result<AstaveroListPage, ParseError> {
   const list = astaveroListSchema.safeParse(parseJson(json));
   if (!list.success) return err("missing_data");
   const lots: DetranScLotRef[] = [];
@@ -87,8 +96,13 @@ export function parseAstaveroList(
     const ref = { site, auctionId: lot.data.leilao, lotId: lot.data.id };
     if (isDetran(lot.data.vara) && parseDetranScExternalId(detranScExternalId(ref))) lots.push(ref);
   }
-  const count = list.data.pag?.count ?? list.data.lotes.length;
-  return ok({ lots, truncated: count > list.data.lotes.length });
+  return ok({
+    lots,
+    totalItems: list.data.lotes.length,
+    totalCount: list.data.pag?.count ?? null,
+    pages: list.data.pag?.pages ?? null,
+    page: list.data.pag?.page ?? null,
+  });
 }
 
 /**
