@@ -1,13 +1,15 @@
 "use client";
 
-import { Archive, ArchiveRestore, Eye, EyeOff, X } from "lucide-react";
+import { Archive, ArchiveRestore, Columns3, Eye, EyeOff, X } from "lucide-react";
 import { AnimatePresence, m } from "motion/react";
 import { createContext, use, useState, useTransition } from "react";
 
-import { Button, Checkbox, toast } from "@/components/ui";
+import { Button, ButtonLink, Checkbox, toast } from "@/components/ui";
+import { canCompareCount } from "@/domain/lots/compare";
 import { MOTION_ENTER_TRANSITION, MOTION_EXIT_TRANSITION } from "@/lib/motion";
 
 import { bulkLotAction, type BulkLotOperation } from "../actions";
+import { compareLotsHref } from "../schemas";
 
 type Selection = {
   ids: readonly string[];
@@ -115,6 +117,22 @@ export function LotBulkBar() {
           <p className="px-2 text-label text-foreground tabular-nums">
             {count} {count === 1 ? "selecionado" : "selecionados"}
           </p>
+          {selection && canCompareCount(count) ? (
+            <ButtonLink
+              href={compareLotsHref([...selection.selected])}
+              variant="secondary"
+              size="sm"
+              aria-label={`Comparar ${count} lotes selecionados lado a lado`}
+            >
+              <Columns3 aria-hidden="true" />
+              Comparar ({count})
+            </ButtonLink>
+          ) : (
+            <Button variant="ghost" size="sm" disabled title="Selecione entre 2 e 4 lotes para comparar lado a lado">
+              <Columns3 aria-hidden="true" />
+              Comparar (2–4)
+            </Button>
+          )}
           {OPERATIONS.map(({ operation, label, icon: Icon }) => (
             <Button
               key={operation}
