@@ -46,7 +46,9 @@ export function formatRelistOutcomeText(
     case "sold_relisted":
       return lastBid !== null ? `Constou vendido por ${formatBRL(lastBid)} (relistado)` : "Constou vendido (relistado)";
     case "unknown":
-      return lastBid !== null ? `Encerrado sem desfecho (último lance ${formatBRL(lastBid)})` : "Encerrado sem desfecho";
+      return lastBid !== null
+        ? `Encerrado sem desfecho (último lance ${formatBRL(lastBid)})`
+        : "Encerrado sem desfecho";
   }
 }
 

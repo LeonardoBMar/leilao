@@ -156,10 +156,7 @@ describe("matchesRelistCandidate", () => {
     expect(matchesRelistCandidate(target, makePrevious({ endsAt: tooOld }))).toBe(false);
     expect(matchesRelistCandidate(target, makePrevious({ endsAt: new Date("2026-12-05T14:00:00Z") }))).toBe(false);
     expect(
-      matchesRelistCandidate(
-        target,
-        makePrevious({ status: "open", endsAt: new Date("2026-11-30T14:00:00Z") }),
-      ),
+      matchesRelistCandidate(target, makePrevious({ status: "open", endsAt: new Date("2026-11-30T14:00:00Z") })),
     ).toBe(false);
   });
 });

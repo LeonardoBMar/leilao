@@ -56,12 +56,7 @@ export type RelistRecord = {
 };
 
 export type RelistOutcomeKind =
-  | "conditional_denied"
-  | "unsold_no_bid"
-  | "unsold_with_bid"
-  | "withdrawn"
-  | "sold_relisted"
-  | "unknown";
+  "conditional_denied" | "unsold_no_bid" | "unsold_with_bid" | "withdrawn" | "sold_relisted" | "unknown";
 
 export type RelistAppearance = {
   listingId: string;
@@ -96,7 +91,10 @@ export type RelistMatchOptions = {
  * (fonte, chave de veículo, ano-modelo, hodômetro > 0 e alguma referência de cidade/pátio).
  */
 export function isRelistEligible(
-  record: Pick<RelistRecord, "sourceId" | "vehicleKey" | "modelYear" | "mileageKm" | "municipalityId" | "city" | "yardName">,
+  record: Pick<
+    RelistRecord,
+    "sourceId" | "vehicleKey" | "modelYear" | "mileageKm" | "municipalityId" | "city" | "yardName"
+  >,
 ): boolean {
   if (record.sourceId.trim() === "") return false;
   if (record.vehicleKey === null || record.vehicleKey.trim() === "") return false;
