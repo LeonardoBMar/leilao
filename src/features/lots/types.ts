@@ -1,5 +1,5 @@
 import type { ImportPreviewResult } from "@/domain/import/universal";
-import type { DamageLevel } from "@/domain/listings/condition";
+import type { ConditionFlag, DamageLevel, InspectionResult } from "@/domain/listings/condition";
 import type { LimitFit, PriceEstimate } from "@/domain/listings/estimates";
 import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
 import type { VehicleOrigin } from "@/domain/listings/origin";
@@ -119,4 +119,60 @@ export type LotDetail = LotListItem & {
     /** Evolução de lances observados pelo coletor no anúncio ligado (D-87). */
     bidSteps: LotBidStep[];
   } | null;
+};
+
+export type ComparableLotAnalysis = {
+  id: string;
+  version: number;
+  fixedAt: Date;
+  isViable: boolean;
+  maxBid: Cents | null;
+  totalAtMaxBid: Cents | null;
+  marginAtMaxBid: Cents | null;
+  expectedHoldDays: number | null;
+  marketValue: Cents | null;
+};
+
+export type ComparableLotListing = {
+  isOpen: boolean;
+  url: string;
+  sourceName: string;
+  endsAt: Date | null;
+  damageLevel: DamageLevel | null;
+  conditionFlags: ConditionFlag[];
+  inspectionResult: InspectionResult | null;
+  origin: VehicleOrigin | null;
+  marketValue: Cents | null;
+  marketValueOrigin: MarketValueOrigin | null;
+  marketValueRefMonth: Date | null;
+};
+
+/** Lote candidato no comparador lado a lado (D-103). */
+export type ComparableLotItem = {
+  id: string;
+  lotNumber: string;
+  brand: string;
+  model: string;
+  vehicleVersion: string | null;
+  modelYear: number;
+  manufactureYear: number | null;
+  mileageKm: number | null;
+  isFollowed: boolean;
+  lotUrl: string | null;
+  auction: {
+    id: string;
+    name: string;
+    auctioneer: string;
+    startsAt: Date;
+  };
+  currentBid: Cents | null;
+  currentBidObservedAt: Date | null;
+  startingBid: Cents | null;
+  fixedAnalysis: ComparableLotAnalysis | null;
+  openDraftId: string | null;
+  hasResult: boolean;
+  diligence: DiligenceChecklist;
+  noticeCriticalCount: number;
+  listing: ComparableLotListing | null;
+  price: PriceEstimate | null;
 };

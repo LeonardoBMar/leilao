@@ -6,6 +6,7 @@ import { z } from "zod";
 import { compareToFixedLimit, roomToFixedLimit } from "@/domain/finance/calculator";
 import { estimatePrice, limitFit, type PriceEstimate } from "@/domain/listings/estimates";
 import { lotBidSteps } from "@/domain/lots/bid-history";
+import { MAX_COMPARE_LOTS } from "@/domain/lots/compare";
 import { parseDiligenceChecklist } from "@/domain/lots/diligence";
 import type { NoticeFinding } from "@/domain/lots/notice-audit";
 import { bps, cents } from "@/domain/money";
@@ -19,6 +20,7 @@ import { getRecentEstimateIndex } from "@/server/market/sold-sales";
 import { toFixedLimit } from "./limit";
 import { LOT_GROUPS_PAGE_SIZE, LOT_POSITION_COMPARISONS, type LotFilters, LOTS_PAGE_SIZE } from "./schemas";
 import type {
+  ComparableLotItem,
   FollowedLotBase,
   FollowedLotsOverview,
   LotDetail,
@@ -514,4 +516,176 @@ export async function getLot(id: string): Promise<LotDetail | null> {
       ),
     },
   };
+}
+
+const compareLotSelect = {
+  id: true,
+  lotNumber: true,
+  brand: true,
+  model: true,
+  vehicleVersion: true,
+  modelYear: true,
+  manufactureYear: true,
+  mileageKm: true,
+  isFollowed: true,
+  lotUrl: true,
+  startingBidCents: true,
+  currentBidCents: true,
+  currentBidObservedAt: true,
+  diligenceChecklist: true,
+  noticeAudit: true,
+  auction: { select: { id: true, name: true, auctioneer: true, startsAt: true } },
+  analyses: {
+    orderBy: { version: "desc" },
+    take: 2,
+    select: {
+      id: true,
+      status: true,
+      version: true,
+      fixedAt: true,
+      isViable: true,
+      maxBidCents: true,
+      totalAtMaxBidCents: true,
+      marginAtMaxBidCents: true,
+      expectedHoldDays: true,
+      marketValueCents: true,
+      fipeValueCents: true,
+    },
+  },
+  listing: {
+    select: {
+      status: true,
+      url: true,
+      endsAt: true,
+      mileageKm: true,
+      category: true,
+      damageLevel: true,
+      conditionFlags: true,
+      inspectionResult: true,
+      fipeCode: true,
+      marketValueFipeCode: true,
+      vehicleOrigin: true,
+      marketValueCents: true,
+      marketValueOrigin: true,
+      marketValueRefMonth: true,
+      source: { select: { name: true } },
+    },
+  },
+  _count: { select: { results: true } },
+} satisfies Prisma.LotSelect;
+
+/**
+ * Lotes para o comparador lado a lado (`/minhas-analises/comparar`, D-103).
+ * Autentica o dono, preserva a ordem pedida até `MAX_COMPARE_LOTS` e omite silenciosamente IDs inexistentes ou alheios.
+ */
+export async function getLotsForComparison(
+  lotIds: readonly string[],
+): Promise<{ items: ComparableLotItem[]; now: Date }> {
+  const user = await requireUser();
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of lotIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    uniqueIds.push(id);
+    if (uniqueIds.length >= MAX_COMPARE_LOTS) break;
+  }
+
+  const now = new Date();
+  if (uniqueIds.length === 0) return { items: [], now };
+
+  const [rows, estimateIndex] = await Promise.all([
+    db.lot.findMany({
+      where: { id: { in: uniqueIds }, ownerId: user.id },
+      select: compareLotSelect,
+    }),
+    getRecentEstimateIndex(),
+  ]);
+
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const items: ComparableLotItem[] = [];
+
+  for (const id of uniqueIds) {
+    const row = byId.get(id);
+    if (!row) continue;
+
+    const latestFixed = row.analyses.find((analysis) => analysis.status === "fixed");
+    const openDraft = row.analyses.find((analysis) => analysis.status === "draft");
+    const hasResult = row._count.results > 0;
+    const { listing } = row;
+    const listingMarketValue = listing?.marketValueCents == null ? null : cents(listing.marketValueCents);
+    const fixedFipeValue = latestFixed?.fipeValueCents == null ? null : cents(latestFixed.fipeValueCents);
+    const canEstimate =
+      !hasResult && (listing === null || (listing.status === "open" && (listing.endsAt === null || listing.endsAt > now)));
+
+    const price: PriceEstimate | null = canEstimate
+      ? estimatePrice(
+          {
+            brand: row.brand,
+            model: row.model,
+            modelYear: row.modelYear,
+            mileageKm: row.mileageKm ?? listing?.mileageKm ?? null,
+            category: listing?.category ?? null,
+            damageLevel: listing?.damageLevel ?? null,
+            fipeCode: listing?.fipeCode ?? listing?.marketValueFipeCode ?? null,
+            origin: listing?.vehicleOrigin ?? null,
+            marketValue: listingMarketValue ?? fixedFipeValue,
+          },
+          estimateIndex,
+        )
+      : null;
+
+    items.push({
+      id: row.id,
+      lotNumber: row.lotNumber,
+      brand: row.brand,
+      model: row.model,
+      vehicleVersion: row.vehicleVersion,
+      modelYear: row.modelYear,
+      manufactureYear: row.manufactureYear,
+      mileageKm: row.mileageKm ?? listing?.mileageKm ?? null,
+      isFollowed: row.isFollowed,
+      lotUrl: row.lotUrl,
+      auction: row.auction,
+      currentBid: row.currentBidCents === null ? null : cents(row.currentBidCents),
+      currentBidObservedAt: row.currentBidObservedAt,
+      startingBid: row.startingBidCents === null ? null : cents(row.startingBidCents),
+      fixedAnalysis:
+        latestFixed?.isViable != null && latestFixed.fixedAt
+          ? {
+              id: latestFixed.id,
+              version: latestFixed.version,
+              fixedAt: latestFixed.fixedAt,
+              isViable: latestFixed.isViable,
+              maxBid: latestFixed.maxBidCents === null ? null : cents(latestFixed.maxBidCents),
+              totalAtMaxBid: latestFixed.totalAtMaxBidCents === null ? null : cents(latestFixed.totalAtMaxBidCents),
+              marginAtMaxBid: latestFixed.marginAtMaxBidCents === null ? null : cents(latestFixed.marginAtMaxBidCents),
+              expectedHoldDays: latestFixed.expectedHoldDays,
+              marketValue: latestFixed.marketValueCents === null ? null : cents(latestFixed.marketValueCents),
+            }
+          : null,
+      openDraftId: openDraft?.id ?? null,
+      hasResult,
+      diligence: parseDiligenceChecklist(row.diligenceChecklist),
+      noticeCriticalCount: parseStoredNoticeAudit(row.noticeAudit)?.result.counts.critical ?? 0,
+      listing: listing
+        ? {
+            isOpen: listing.status === "open",
+            url: listing.url,
+            sourceName: listing.source.name,
+            endsAt: listing.endsAt,
+            damageLevel: listing.damageLevel,
+            conditionFlags: listing.conditionFlags,
+            inspectionResult: listing.inspectionResult,
+            origin: listing.vehicleOrigin,
+            marketValue: listingMarketValue,
+            marketValueOrigin: listing.marketValueOrigin,
+            marketValueRefMonth: listing.marketValueRefMonth,
+          }
+        : null,
+      price,
+    });
+  }
+
+  return { items, now };
 }

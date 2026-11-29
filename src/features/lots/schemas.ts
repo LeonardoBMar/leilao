@@ -1,6 +1,8 @@
+import type { Route } from "next";
 import { z } from "zod";
 
 import type { LimitComparison } from "@/domain/finance/calculator";
+import { MAX_COMPARE_LOTS } from "@/domain/lots/compare";
 import {
   checkbox,
   entityId,
@@ -140,4 +142,54 @@ export function lotParams(filters: LotFilters): Record<string, string> {
   return Object.fromEntries(
     Object.entries(params).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
   );
+}
+
+/**
+ * Lê `?lotes=id1,id2,...` (ou parâmetros repetidos), valida UUIDs, remove duplicatas e limita a `MAX_COMPARE_LOTS` (4).
+ * Nunca lança: tokens inválidos ou excedentes entram em `ignoredCount`.
+ */
+export function parseCompareLotParams(raw: Readonly<Record<string, string | string[] | undefined>>): {
+  ids: string[];
+  ignoredCount: number;
+} {
+  const rawValue = raw.lotes;
+  const parts = (Array.isArray(rawValue) ? rawValue : rawValue === undefined ? [] : [rawValue])
+    .flatMap((entry) => entry.split(","))
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0);
+
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let ignoredCount = 0;
+
+  for (const token of parts) {
+    const parsed = lotIdSchema.safeParse(token);
+    if (!parsed.success) {
+      ignoredCount += 1;
+      continue;
+    }
+    if (seen.has(parsed.data)) continue;
+    if (ids.length >= MAX_COMPARE_LOTS) {
+      ignoredCount += 1;
+      continue;
+    }
+    seen.add(parsed.data);
+    ids.push(parsed.data);
+  }
+
+  return { ids, ignoredCount };
+}
+
+/** Monta a URL tipada da matriz comparativa preservando a ordem única até `MAX_COMPARE_LOTS`. */
+export function compareLotsHref(lotIds: readonly string[]): Route {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of lotIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    unique.push(id);
+    if (unique.length >= MAX_COMPARE_LOTS) break;
+  }
+  if (unique.length === 0) return "/minhas-analises/comparar" as Route;
+  return `/minhas-analises/comparar?lotes=${unique.join(",")}` as Route;
 }

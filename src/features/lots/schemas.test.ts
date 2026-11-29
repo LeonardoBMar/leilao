@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { currentBidInputSchema, lotFiltersSchema, lotInputSchema, lotParams, parseLotParams } from "./schemas";
+import {
+  compareLotsHref,
+  currentBidInputSchema,
+  lotFiltersSchema,
+  lotInputSchema,
+  lotParams,
+  parseCompareLotParams,
+  parseLotParams,
+} from "./schemas";
 
 const validForm = {
   lotNumber: "  0152 ",
@@ -106,5 +114,34 @@ describe("lotFiltersSchema", () => {
     expect(filters).toMatchObject({ position: "acima", timing: "proximos", sort: "folga", page: 2 });
     expect(lotParams(filters)).toEqual(raw);
     expect(lotParams(parseLotParams({ ordem: "leilao" }))).toEqual({});
+  });
+});
+
+describe("parseCompareLotParams e compareLotsHref", () => {
+  const ID_1 = "01990000-0000-7000-8000-000000000001";
+  const ID_2 = "01990000-0000-7000-8000-000000000002";
+  const ID_3 = "01990000-0000-7000-8000-000000000003";
+  const ID_4 = "01990000-0000-7000-8000-000000000004";
+  const ID_5 = "01990000-0000-7000-8000-000000000005";
+
+  it("aceita lista em CSV ou repetida, remove duplicatas e limita a 4 lotes", () => {
+    expect(parseCompareLotParams({ lotes: `${ID_1}, ${ID_2},${ID_1},invalido,${ID_3},${ID_4},${ID_5}` })).toEqual({
+      ids: [ID_1, ID_2, ID_3, ID_4],
+      ignoredCount: 2,
+    });
+
+    expect(parseCompareLotParams({ lotes: [ID_2, `${ID_3},${ID_1}`] })).toEqual({
+      ids: [ID_2, ID_3, ID_1],
+      ignoredCount: 0,
+    });
+
+    expect(parseCompareLotParams({})).toEqual({ ids: [], ignoredCount: 0 });
+  });
+
+  it("gera href deduplicado e limitado a 4 lotes", () => {
+    expect(compareLotsHref([])).toBe("/minhas-analises/comparar");
+    expect(compareLotsHref([ID_1, ID_2, ID_1, ID_3, ID_4, ID_5])).toBe(
+      `/minhas-analises/comparar?lotes=${ID_1},${ID_2},${ID_3},${ID_4}`,
+    );
   });
 });
