@@ -93,6 +93,7 @@ function resolveRouteContext(pathname: string | null, commandItems: readonly Qui
   else if (pathname === "/leiloes/veiculos") detail = "Todos os veículos";
   else if (pathname.startsWith("/leiloes/")) detail = "Leilão do catálogo";
   else if (pathname === "/minhas-analises") detail = "Todos os lotes";
+  else if (pathname === "/minhas-analises/comparar") detail = "Comparar lotes";
   else if (pathname === "/minhas-analises/leiloes/novo") detail = "Novo leilão";
   else if (pathname.includes("/lotes/novo")) detail = "Novo lote";
   else if (pathname.endsWith("/editar")) detail = "Editar";
