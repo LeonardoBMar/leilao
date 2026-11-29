@@ -127,9 +127,10 @@ export function buildLotComparison(
     roomEntries.push({ id: candidate.id, score: room !== null && room > 0 ? room : null });
     capitalEntries.push({
       id: candidate.id,
-      score: candidate.fixedLimit?.isViable && candidate.totalAtMaxBid !== null && candidate.totalAtMaxBid > 0
-        ? candidate.totalAtMaxBid
-        : null,
+      score:
+        candidate.fixedLimit?.isViable && candidate.totalAtMaxBid !== null && candidate.totalAtMaxBid > 0
+          ? candidate.totalAtMaxBid
+          : null,
     });
     monthlyRoiEntries.push({
       id: candidate.id,

@@ -616,7 +616,8 @@ export async function getLotsForComparison(
     const listingMarketValue = listing?.marketValueCents == null ? null : cents(listing.marketValueCents);
     const fixedFipeValue = latestFixed?.fipeValueCents == null ? null : cents(latestFixed.fipeValueCents);
     const canEstimate =
-      !hasResult && (listing === null || (listing.status === "open" && (listing.endsAt === null || listing.endsAt > now)));
+      !hasResult &&
+      (listing === null || (listing.status === "open" && (listing.endsAt === null || listing.endsAt > now)));
 
     const price: PriceEstimate | null = canEstimate
       ? estimatePrice(
