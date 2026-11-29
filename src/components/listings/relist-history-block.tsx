@@ -21,11 +21,18 @@ type RelistHistoryBlockProps = {
    * - `detailed`: bloco completo com linha do tempo para gaveta rápida, ficha do lote, dossiê e análise.
    */
   variant?: "compact" | "inline" | "detailed";
+  /** Nível de cabeçalho na variante `detailed` (`h2` em páginas após `h1`, `h3` dentro de gavetas). */
+  headingAs?: "h2" | "h3";
   className?: string;
 };
 
 /** Bloco "Já apareceu antes" (D-102): reaparições anteriores prováveis do mesmo veículo na mesma fonte. */
-export function RelistHistoryBlock({ history, variant = "detailed", className }: RelistHistoryBlockProps) {
+export function RelistHistoryBlock({
+  history,
+  variant = "detailed",
+  headingAs = "h3",
+  className,
+}: RelistHistoryBlockProps) {
   if (!history) return null;
 
   const { latest, count, appearances } = history;
@@ -65,6 +72,8 @@ export function RelistHistoryBlock({ history, variant = "detailed", className }:
     );
   }
 
+  const Heading = headingAs;
+
   return (
     <section
       aria-label="Histórico de reaparições do veículo"
@@ -73,7 +82,7 @@ export function RelistHistoryBlock({ history, variant = "detailed", className }:
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <History aria-hidden="true" className="size-4 shrink-0 text-muted" />
-          <h3 className="text-label font-semibold text-foreground">Já apareceu antes</h3>
+          <Heading className="text-label font-semibold text-foreground">Já apareceu antes</Heading>
         </div>
         <Badge variant={badgeVariant}>{relistCountLabel(count)}</Badge>
       </div>
@@ -82,12 +91,16 @@ export function RelistHistoryBlock({ history, variant = "detailed", className }:
 
       <ol className="grid gap-2 border-t border-border pt-3">
         {appearances.map((item) => {
+          const dateLabel = formatDate(item.occurredAt);
           const contextParts = [
-            formatDate(item.occurredAt),
+            dateLabel,
             formatDaysAgo(item.daysAgo),
             item.lotNumber ? `Lote ${item.lotNumber}` : null,
             item.auctionName,
           ].filter(Boolean);
+          const linkContext = [item.lotNumber ? `do lote ${item.lotNumber}` : null, `de ${dateLabel}`]
+            .filter(Boolean)
+            .join(" ");
 
           return (
             <li
@@ -102,11 +115,11 @@ export function RelistHistoryBlock({ history, variant = "detailed", className }:
                 href={item.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 text-accent hover:underline print:hidden"
+                className="inline-flex shrink-0 items-center gap-1 rounded-sm text-accent outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:outline-2 focus-visible:outline-transparent print:hidden"
               >
                 Ver anúncio
                 <ExternalLink aria-hidden="true" className="size-3" />
-                <span className="sr-only">(abre em nova aba)</span>
+                <span className="sr-only"> {linkContext} (abre em nova aba)</span>
               </a>
             </li>
           );

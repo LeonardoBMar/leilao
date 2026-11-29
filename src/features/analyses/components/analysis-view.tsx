@@ -137,7 +137,7 @@ export async function AnalysisView({
 
       <AnalysisVehicleStrip title={lot.title} currentBid={lot.currentBid} context={lot.context} photoUrls={photoUrls} />
 
-      <RelistHistoryBlock history={lot.context.relist} variant="detailed" />
+      <RelistHistoryBlock history={lot.context.relist} variant="detailed" headingAs="h2" />
 
       {analysis.references.knownResultAtCreation ? (
         <Alert variant="warning">

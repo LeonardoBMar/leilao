@@ -126,7 +126,7 @@ async function LotDossierContent({ params }: Pick<PageProps<"/lotes/[id]/dossie"
         {lot.lotUrl ? <p className="text-caption break-all text-muted">URL de referência: {lot.lotUrl}</p> : null}
       </header>
 
-      <RelistHistoryBlock history={lot.relist} variant="detailed" className="dossier-card" />
+      <RelistHistoryBlock history={lot.relist} variant="detailed" headingAs="h2" className="dossier-card" />
 
       <section className="grid gap-3 border-b border-border pb-4">
         <div className="dossier-heading flex flex-wrap items-center justify-between gap-2">

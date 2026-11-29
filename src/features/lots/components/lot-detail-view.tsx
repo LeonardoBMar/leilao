@@ -95,7 +95,7 @@ export async function LotDetailView({
 
       <div className="grid gap-9 xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] xl:gap-14">
         <div className="grid content-start gap-9">
-          <RelistHistoryBlock history={lot.relist} variant="detailed" />
+          <RelistHistoryBlock history={lot.relist} variant="detailed" headingAs="h2" />
           {analysis}
           <LotNoticeAuditPanel lotId={lot.id} audit={lot.noticeAudit} />
           <LotDiligencePanel key={lot.id} lotId={lot.id} initial={lot.diligence} privatePlate={lot.privatePlate} />
