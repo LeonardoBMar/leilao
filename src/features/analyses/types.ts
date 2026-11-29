@@ -1,6 +1,7 @@
 import type { AnalysisInputs } from "@/domain/finance/calculator";
 import type { DefaultsInput } from "@/domain/finance/defaults";
 import type { ConditionFlag, DamageLevel, InspectionResult } from "@/domain/listings/condition";
+import type { RelistHistory } from "@/domain/listings/relist";
 import type { DiligenceSummary } from "@/domain/lots/diligence";
 import type { Cents } from "@/domain/money";
 
@@ -36,6 +37,8 @@ export type AnalysisVehicleContext = {
   inspectionNotes: string | null;
   /** Fotos do anúncio ligado (D-29); fotos privadas do lote são combinadas na tela. */
   listingPhotoUrls: string[];
+  /** Prováveis reaparições anteriores do mesmo veículo na mesma fonte (D-102). */
+  relist: RelistHistory | null;
 };
 
 export type AnalysisLotRef = {

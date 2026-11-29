@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 
 import { BreadcrumbLink, BreadcrumbPage, Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { PageHeader } from "@/components/layout/page-header";
+import { RelistHistoryBlock } from "@/components/listings/relist-history-block";
 import { Alert, AlertDescription, Badge, ButtonLink, Section, SectionTitle, Skeleton } from "@/components/ui";
 import { calculateMaxBid, FORMULA_VERSION } from "@/domain/finance/calculator";
 import { listLotImages } from "@/features/lot-images/queries";
@@ -135,6 +136,8 @@ export async function AnalysisView({
       />
 
       <AnalysisVehicleStrip title={lot.title} currentBid={lot.currentBid} context={lot.context} photoUrls={photoUrls} />
+
+      <RelistHistoryBlock history={lot.context.relist} variant="detailed" />
 
       {analysis.references.knownResultAtCreation ? (
         <Alert variant="warning">

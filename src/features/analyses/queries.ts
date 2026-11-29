@@ -10,6 +10,7 @@ import { getLotMarketBands } from "@/features/research/queries";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireUser } from "@/server/auth";
 import { db } from "@/server/db";
+import { findRelistHistory, relistListingSelect } from "@/server/market/relist-history";
 
 import { listingFipeOf } from "./draft-defaults";
 import { readMarketSnapshot } from "./market-snapshot";
@@ -106,15 +107,10 @@ export async function getAnalysis(id: string): Promise<AnalysisDetail | null> {
           _count: { select: { results: true } },
           listing: {
             select: {
-              url: true,
+              ...relistListingSelect,
               category: true,
-              fuel: true,
               hasKey: true,
               recoveryType: true,
-              city: true,
-              state: true,
-              endsAt: true,
-              damageLevel: true,
               conditionFlags: true,
               inspectionResult: true,
               inspectionNotes: true,
@@ -132,6 +128,7 @@ export async function getAnalysis(id: string): Promise<AnalysisDetail | null> {
   if (!row) return null;
 
   const { lot } = row;
+  const relist = await findRelistHistory(lot.listing);
   return {
     id: row.id,
     version: row.version,
@@ -192,6 +189,7 @@ export async function getAnalysis(id: string): Promise<AnalysisDetail | null> {
         inspection: lot.listing?.inspectionResult ?? null,
         inspectionNotes: lot.listing?.inspectionNotes ?? null,
         listingPhotoUrls: lot.listing?.photoUrls ?? [],
+        relist,
       },
     },
     listingFipe: lot.listing === null ? null : listingFipeOf(lot.listing),
