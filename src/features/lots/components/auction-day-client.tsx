@@ -1,15 +1,17 @@
 "use client";
 
-import { Bell, BellOff, Clock, ExternalLink } from "lucide-react";
+import { Bell, BellOff, Clock, Columns3, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Button, ButtonLink, Card, Checkbox } from "@/components/ui";
 import { detectAuctionDayNotification, formatLiveCountdown } from "@/domain/lots/auction-day";
+import { canCompareCount, MAX_COMPARE_LOTS } from "@/domain/lots/compare";
 import { type Cents, cents } from "@/domain/money";
 import { formatBRL } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { compareLotsHref } from "../schemas";
 import { RefreshLotBidButton } from "./refresh-lot-bid-button";
 
 export type AuctionDayLotItem = {
@@ -90,6 +92,22 @@ export function AuctionDayClient({
   );
   const notifiedKeysRef = useRef<Set<string>>(new Set());
   const previousBidsRef = useRef<Map<string, Cents | null>>(new Map());
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+
+  const canCompareAny = lots.length >= 2;
+  const needsPicker = lots.length > MAX_COMPARE_LOTS;
+  // Só ids ainda presentes na lista (um lote pode sair após atualização).
+  const pickedIds = lots.filter((lot) => selectedIds.has(lot.id)).map((lot) => lot.id);
+
+  function toggleSelected(id: string, checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (checked) {
+        if (next.size < MAX_COMPARE_LOTS) next.add(id);
+      } else next.delete(id);
+      return next;
+    });
+  }
 
   const hasUrgent = lots.some((lot) => {
     const diff = new Date(lot.endsAtIso).getTime() - nowMs;
@@ -178,32 +196,67 @@ export function AuctionDayClient({
           </h2>
           <Badge variant="warning">{lots.length}</Badge>
         </div>
-        {permission !== "unsupported" ? (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={toggleAlerts}
-            disabled={permission === "denied"}
-            title={
-              permission === "denied"
-                ? "Notificações bloqueadas nas configurações do navegador"
-                : "Avisar no navegador quando faltar 30 min ou o lance passar do limite"
-            }
-          >
-            {alertsEnabled ? (
-              <>
-                <BellOff aria-hidden="true" className="size-3.5" />
-                Silenciar alertas
-              </>
+        <div className="flex flex-wrap items-center gap-2">
+          {canCompareAny ? (
+            !needsPicker ? (
+              <ButtonLink href={compareLotsHref(lots.map((lot) => lot.id))} variant="secondary" size="sm">
+                <Columns3 aria-hidden="true" className="size-3.5" />
+                Comparar ({lots.length})
+              </ButtonLink>
+            ) : pickedIds.length === 0 ? (
+              <ButtonLink
+                href={compareLotsHref(lots.slice(0, MAX_COMPARE_LOTS).map((lot) => lot.id))}
+                variant="secondary"
+                size="sm"
+              >
+                <Columns3 aria-hidden="true" className="size-3.5" />
+                Comparar {MAX_COMPARE_LOTS} próximos
+              </ButtonLink>
+            ) : canCompareCount(pickedIds.length) ? (
+              <ButtonLink href={compareLotsHref(pickedIds)} variant="secondary" size="sm">
+                <Columns3 aria-hidden="true" className="size-3.5" />
+                Comparar selecionados ({pickedIds.length})
+              </ButtonLink>
             ) : (
-              <>
-                <Bell aria-hidden="true" className="size-3.5" />
-                {permission === "denied" ? "Alertas bloqueados" : "Alertas no navegador"}
-              </>
-            )}
-          </Button>
-        ) : null}
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled
+                title="Selecione entre 2 e 4 lotes para comparar"
+              >
+                <Columns3 aria-hidden="true" className="size-3.5" />
+                Comparar (2–4)
+              </Button>
+            )
+          ) : null}
+          {permission !== "unsupported" ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={toggleAlerts}
+              disabled={permission === "denied"}
+              title={
+                permission === "denied"
+                  ? "Notificações bloqueadas nas configurações do navegador"
+                  : "Avisar no navegador quando faltar 30 min ou o lance passar do limite"
+              }
+            >
+              {alertsEnabled ? (
+                <>
+                  <BellOff aria-hidden="true" className="size-3.5" />
+                  Silenciar alertas
+                </>
+              ) : (
+                <>
+                  <Bell aria-hidden="true" className="size-3.5" />
+                  {permission === "denied" ? "Alertas bloqueados" : "Alertas no navegador"}
+                </>
+              )}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <ul role="list" className="grid gap-2.5">
@@ -215,34 +268,45 @@ export function AuctionDayClient({
               key={lot.id}
               className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface px-3.5 py-2.5"
             >
-              <div className="grid min-w-0 gap-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={countdown.urgent ? "destructive" : "outline"} className="font-mono tabular-nums">
-                    {countdown.text}
-                  </Badge>
-                  <Link href={`/lotes/${lot.id}`} className="truncate font-semibold text-foreground hover:underline">
-                    #{lot.lotNumber} · {lot.title}
-                  </Link>
+              <div className="flex min-w-0 items-start gap-3">
+                {needsPicker ? (
+                  <Checkbox
+                    className="mt-1"
+                    aria-label={`Selecionar lote ${lot.lotNumber} para comparar`}
+                    checked={selectedIds.has(lot.id)}
+                    disabled={!selectedIds.has(lot.id) && selectedIds.size >= MAX_COMPARE_LOTS}
+                    onCheckedChange={(checked) => toggleSelected(lot.id, checked === true)}
+                  />
+                ) : null}
+                <div className="grid min-w-0 gap-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={countdown.urgent ? "destructive" : "outline"} className="font-mono tabular-nums">
+                      {countdown.text}
+                    </Badge>
+                    <Link href={`/lotes/${lot.id}`} className="truncate font-semibold text-foreground hover:underline">
+                      #{lot.lotNumber} · {lot.title}
+                    </Link>
+                  </div>
+                  <p className="text-caption text-muted tabular-nums">
+                    {lot.auctionName} · Lance:{" "}
+                    <span className="font-medium text-foreground">
+                      {lot.currentBid !== null ? formatBRL(lot.currentBid) : "—"}
+                    </span>{" "}
+                    · Limite:{" "}
+                    <span className="font-medium text-foreground">
+                      {lot.maxBid !== null ? formatBRL(lot.maxBid) : "Sem limite"}
+                    </span>
+                    {gap !== null ? (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <span className={cn("font-medium", gap < 0 ? "text-error" : "text-success")}>
+                          {gap < 0 ? `Acima ${formatBRL(cents(Math.abs(gap)))}` : `Folga ${formatBRL(cents(gap))}`}
+                        </span>
+                      </>
+                    ) : null}
+                  </p>
                 </div>
-                <p className="text-caption text-muted tabular-nums">
-                  {lot.auctionName} · Lance:{" "}
-                  <span className="font-medium text-foreground">
-                    {lot.currentBid !== null ? formatBRL(lot.currentBid) : "—"}
-                  </span>{" "}
-                  · Limite:{" "}
-                  <span className="font-medium text-foreground">
-                    {lot.maxBid !== null ? formatBRL(lot.maxBid) : "Sem limite"}
-                  </span>
-                  {gap !== null ? (
-                    <>
-                      {" "}
-                      ·{" "}
-                      <span className={cn("font-medium", gap < 0 ? "text-error" : "text-success")}>
-                        {gap < 0 ? `Acima ${formatBRL(cents(Math.abs(gap)))}` : `Folga ${formatBRL(cents(gap))}`}
-                      </span>
-                    </>
-                  ) : null}
-                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {lot.hasListing ? <RefreshLotBidButton lotId={lot.id} label="Atualizar" /> : null}
