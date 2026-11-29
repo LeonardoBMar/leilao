@@ -4,6 +4,7 @@ import type { LimitEstimate, LimitFit, PriceEstimate } from "@/domain/listings/e
 import type { ListingFacets } from "@/domain/listings/facets";
 import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
 import type { CollectorHealth } from "@/domain/listings/health";
+import type { RelistHistory } from "@/domain/listings/relist";
 import type { ListingStatus } from "@/domain/listings/types";
 import type { Cents } from "@/domain/money";
 
@@ -46,6 +47,8 @@ export type ListingListItem = {
   trackedLotId: string | null;
   /** Só em anúncio aberto e quando a tela carrega a base (D-36). */
   estimate: ListingEstimate | null;
+  /** Prováveis reaparições anteriores do mesmo veículo na mesma fonte (D-102). */
+  relist: RelistHistory | null;
 };
 
 /**

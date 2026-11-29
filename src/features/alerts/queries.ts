@@ -2,12 +2,14 @@ import "server-only";
 
 import { cache } from "react";
 
+import type { RelistHistory } from "@/domain/listings/relist";
 import { type EstimateContext, getEstimateContext, listingCardSelect, toListItem } from "@/features/listings/queries";
 import { toWatchItem, watchSelect } from "@/features/watches/queries";
 import type { Prisma } from "@/generated/prisma/client";
 import { watchTitle } from "@/lib/watch-summary";
 import { requireUser } from "@/server/auth";
 import { db } from "@/server/db";
+import { findRelistHistories } from "@/server/market/relist-history";
 
 import { type AlertFilters, ALERTS_PAGE_SIZE } from "./schemas";
 import type { AlertItem, AlertPage } from "./types";
@@ -23,7 +25,7 @@ const alertSelect = (ownerId: string) =>
 
 type AlertRow = Prisma.AlertGetPayload<{ select: ReturnType<typeof alertSelect> }>;
 
-function toAlertItem(row: AlertRow, estimates: EstimateContext | null): AlertItem {
+function toAlertItem(row: AlertRow, estimates: EstimateContext | null, relist: RelistHistory | null): AlertItem {
   const watch = toWatchItem(row.watch);
   return {
     id: row.id,
@@ -31,7 +33,7 @@ function toAlertItem(row: AlertRow, estimates: EstimateContext | null): AlertIte
     readAt: row.readAt,
     watchId: watch.id,
     watchTitle: watchTitle(watch.name, watch.criteria),
-    listing: toListItem(row.listing, estimates),
+    listing: toListItem(row.listing, estimates, undefined, relist),
   };
 }
 
@@ -55,12 +57,15 @@ export async function listAlerts(filters: AlertFilters): Promise<AlertPage> {
       ? db.watch.findFirst({ where: { id: filters.watchId, ownerId: user.id }, select: watchSelect })
       : null,
   ]);
-  // A base das estimativas só é lida quando há cartões para mostrar.
-  const estimates = rows.length > 0 ? await getEstimateContext() : null;
+  // A base das estimativas e o histórico de relistagem só são lidos quando há cartões para mostrar.
+  const [estimates, relists] =
+    rows.length > 0
+      ? await Promise.all([getEstimateContext(), findRelistHistories(rows.map((row) => row.listing))])
+      : [null, new Map<string, RelistHistory>()];
 
   const watchItem = watch ? toWatchItem(watch) : null;
   return {
-    items: rows.map((row) => toAlertItem(row, estimates)),
+    items: rows.map((row) => toAlertItem(row, estimates, relists.get(row.listing.id) ?? null)),
     total,
     unread,
     page: filters.page,

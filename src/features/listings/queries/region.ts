@@ -17,6 +17,7 @@ import { listingForDefaultsSelect } from "@/lib/draft-defaults";
 import { requireUser } from "@/server/auth";
 import { storedCriteriaSelect } from "@/server/collector/alerts";
 import { db } from "@/server/db";
+import { findRelistHistories } from "@/server/market/relist-history";
 
 import type { ListingEstimate, RegionOverview } from "../types";
 import { keyOf } from "./auctions";
@@ -183,10 +184,11 @@ export const getRegionOverview = cache(async (): Promise<RegionOverview> => {
     shownIds.length === 0
       ? []
       : await db.listing.findMany({ where: { id: { in: shownIds } }, select: listingCardSelect(user.id) });
+  const relists = await findRelistHistories(cards, now);
   const cardById = new Map(cards.map((row) => [row.id, row]));
   const toAnalyze = shownIds.flatMap((id) => {
     const row = cardById.get(id);
-    return row ? [toListItem(row, context, region)] : [];
+    return row ? [toListItem(row, context, region, relists.get(row.id) ?? null)] : [];
   });
 
   // Leilões dos próximos 7 dias agregados diretamente dos candidatos abertos (elimina 5 queries em cascata, D-85).

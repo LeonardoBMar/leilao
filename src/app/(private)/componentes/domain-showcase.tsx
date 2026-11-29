@@ -62,6 +62,7 @@ const listing: ListingListItem = {
     limit: { kind: "estimated", n: 4, maxBid: cents(4_200_000), marketValueFrom: "listing" },
     fit: "comfortable",
   },
+  relist: null,
 };
 
 const auction: CatalogAuctionItem = {

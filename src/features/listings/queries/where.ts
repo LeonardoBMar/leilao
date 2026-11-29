@@ -17,11 +17,13 @@ import {
 import { estimateLimit, estimatePrice, limitFit, limitMaxBid } from "@/domain/listings/estimates";
 import { distanceKm } from "@/domain/listings/geo";
 import { DEFAULT_REGION, type RegionConfig } from "@/domain/listings/region";
+import type { RelistHistory } from "@/domain/listings/relist";
 import { trackerMissing } from "@/domain/listings/tracker";
 import { cents } from "@/domain/money";
 import type { Prisma } from "@/generated/prisma/client";
 import { defaultsInputFromListing, type ListingForDefaults } from "@/lib/draft-defaults";
 import { fuelSpellings, municipalitiesWithin } from "@/server/catalog-values";
+import { relistListingSelect } from "@/server/market/relist-history";
 
 import { ENDS_WITHIN_HOURS, type ListingFilters, NEW_WINDOW_MS, type SortKey } from "../schemas";
 import type { CatalogAuctionKey, ListingEstimate, ListingListItem } from "../types";
@@ -33,35 +35,17 @@ export const MAX_CANDIDATES = 2_000;
 /** Campos do cartão de anúncio; reusado pelos alertas. Traz o lote do usuário ligado ao anúncio, se houver. */
 export const listingCardSelect = (ownerId: string) =>
   ({
-    id: true,
-    url: true,
-    lotNumber: true,
+    ...relistListingSelect,
     title: true,
     brand: true,
     model: true,
-    auctionExternalId: true,
     auctionStartsAt: true,
     startsAt: true,
-    modelYear: true,
-    mileageKm: true,
-    fuel: true,
     recoveryType: true,
     vehicleOrigin: true,
-    fipeCode: true,
-    marketValueFipeCode: true,
-    damageLevel: true,
     conditionFlags: true,
     inspectionResult: true,
     inspectionNotes: true,
-    city: true,
-    state: true,
-    auctionName: true,
-    endsAt: true,
-    status: true,
-    currentBidCents: true,
-    minimumBidCents: true,
-    bidCount: true,
-    finalBidCents: true,
     marketValueCents: true,
     marketValueOrigin: true,
     marketValueRefMonth: true,
@@ -128,6 +112,7 @@ export function toListItem(
   row: ListingCardRow,
   estimates: EstimateContext | null = null,
   region: RegionConfig = estimates?.region ?? DEFAULT_REGION,
+  relist: RelistHistory | null = null,
 ): ListingListItem {
   return {
     id: row.id,
@@ -160,6 +145,7 @@ export function toListItem(
     trackable: trackerMissing(row).length === 0,
     trackedLotId: row.lots[0]?.id ?? null,
     estimate: estimateFor(row, estimates),
+    relist,
   };
 }
 

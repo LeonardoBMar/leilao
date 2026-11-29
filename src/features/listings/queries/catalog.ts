@@ -13,6 +13,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { requireUser } from "@/server/auth";
 import { activeCatalogSources, municipalitiesWithin } from "@/server/catalog-values";
 import { db } from "@/server/db";
+import { findRelistHistories } from "@/server/market/relist-history";
 
 import { type ListingFilters, LISTINGS_PAGE_SIZE } from "../schemas";
 import type { CatalogAuctionKey, CollectorStatus, ListingFacetsView, ListingPage } from "../types";
@@ -56,8 +57,9 @@ export async function listListings(
       // Encerrados já têm lance final: sem estimativa, sem carregar a base.
       filters.ended ? Promise.resolve(null) : getEstimateContext(),
     ]);
+    const relists = await findRelistHistories(rows, now);
     return {
-      items: rows.map((row) => toListItem(row, context, region)),
+      items: rows.map((row) => toListItem(row, context, region, relists.get(row.id) ?? null)),
       total,
       page: filters.page,
       pageSize: LISTINGS_PAGE_SIZE,
@@ -96,10 +98,11 @@ export async function listListings(
     db.listing.findMany({ where: { id: { in: pageIds } }, select }),
     filters.ended ? Promise.resolve(null) : getEstimateContext(),
   ]);
+  const relists = await findRelistHistories(rows, now);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const items = pageIds.flatMap((id) => {
     const row = byId.get(id);
-    return row ? [toListItem(row, context, region)] : [];
+    return row ? [toListItem(row, context, region, relists.get(row.id) ?? null)] : [];
   });
 
   return {

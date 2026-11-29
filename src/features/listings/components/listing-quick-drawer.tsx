@@ -4,6 +4,7 @@ import { Car, ClipboardCheck, Clock, ExternalLink, Eye, MapPin } from "lucide-re
 import Image from "next/image";
 import { useRef, useState } from "react";
 
+import { RelistHistoryBlock } from "@/components/listings/relist-history-block";
 import {
   Badge,
   Button,
@@ -144,6 +145,8 @@ export function ListingQuickDrawer({
               ) : null}
             </ul>
           ) : null}
+
+          <RelistHistoryBlock history={item.relist} variant="detailed" />
 
           <div className="grid gap-3 rounded-lg border border-border bg-surface-subtle p-4 sm:grid-cols-2">
             <div className="grid content-start gap-1">

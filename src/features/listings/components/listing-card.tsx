@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 
+import { RelistHistoryBlock } from "@/components/listings/relist-history-block";
 import { Badge, ButtonLink, Money } from "@/components/ui";
 import type { LimitFit } from "@/domain/listings/estimates";
 import { type Cents, cents } from "@/domain/money";
@@ -103,6 +104,8 @@ export function ListingCard({ item, header, footer, eager = false, compact = fal
       </div>
 
       <ConditionBadges item={item} />
+
+      <RelistHistoryBlock history={item.relist} variant="compact" />
 
       <div className="grid gap-3 rounded-md border border-border bg-surface-subtle p-3 sm:grid-cols-2">
         <div className="grid content-start gap-0.5">
@@ -297,6 +300,8 @@ function CompactCard({ item, bid, footer }: { item: ListingListItem; bid: Cents 
               ) : null}
             </div>
           ) : null}
+
+          <RelistHistoryBlock history={item.relist} variant="inline" className="mt-0.5" />
 
           <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-2 tabular-nums">
             <div className="grid gap-0.5">
