@@ -13,6 +13,7 @@ import { getEstimateContext } from "@/features/listings/queries";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireUser } from "@/server/auth";
 import { db } from "@/server/db";
+import { findRelistHistory, relistListingSelect } from "@/server/market/relist-history";
 import { getRecentEstimateIndex } from "@/server/market/sold-sales";
 
 import { toFixedLimit } from "./limit";
@@ -432,15 +433,10 @@ export async function getLot(id: string): Promise<LotDetail | null> {
       postAuction: { select: { privatePlate: true } },
       listing: {
         select: {
+          ...relistListingSelect,
           lastCheckedAt: true,
           source: { select: { name: true } },
-          status: true,
-          endsAt: true,
-          mileageKm: true,
           category: true,
-          damageLevel: true,
-          fipeCode: true,
-          marketValueFipeCode: true,
           vehicleOrigin: true,
           marketValueCents: true,
           marketValueOrigin: true,
@@ -460,24 +456,29 @@ export async function getLot(id: string): Promise<LotDetail | null> {
   const item = toListItem(row);
   const { listing } = row;
   const marketValue = listing?.marketValueCents == null ? null : cents(listing.marketValueCents);
-  let price: PriceEstimate | null = null;
-  if (listing?.status === "open" && (listing.endsAt === null || listing.endsAt > new Date())) {
-    const index = await getRecentEstimateIndex();
-    price = estimatePrice(
-      {
-        brand: item.brand,
-        model: item.model,
-        modelYear: item.modelYear,
-        mileageKm: row.mileageKm ?? listing.mileageKm,
-        category: listing.category,
-        damageLevel: listing.damageLevel,
-        fipeCode: listing.fipeCode ?? listing.marketValueFipeCode,
-        origin: listing.vehicleOrigin,
-        marketValue,
-      },
-      index,
-    );
-  }
+  const now = new Date();
+  const needsPriceEstimate = listing?.status === "open" && (listing.endsAt === null || listing.endsAt > now);
+  const [estimateIndex, relist] = await Promise.all([
+    needsPriceEstimate ? getRecentEstimateIndex() : Promise.resolve(null),
+    findRelistHistory(listing, now),
+  ]);
+  const price: PriceEstimate | null =
+    listing && estimateIndex
+      ? estimatePrice(
+          {
+            brand: item.brand,
+            model: item.model,
+            modelYear: item.modelYear,
+            mileageKm: row.mileageKm ?? listing.mileageKm,
+            category: listing.category,
+            damageLevel: listing.damageLevel,
+            fipeCode: listing.fipeCode ?? listing.marketValueFipeCode,
+            origin: listing.vehicleOrigin,
+            marketValue,
+          },
+          estimateIndex,
+        )
+      : null;
   const maxBid = item.limit?.isViable ? item.limit.maxBid : null;
 
   return {
@@ -493,6 +494,7 @@ export async function getLot(id: string): Promise<LotDetail | null> {
     diligence: parseDiligenceChecklist(row.diligenceChecklist),
     noticeAudit: parseStoredNoticeAudit(row.noticeAudit),
     privatePlate: row.postAuction?.privatePlate ?? null,
+    relist,
     tracking: listing && {
       sourceName: listing.source.name,
       lastCheckedAt: listing.lastCheckedAt,

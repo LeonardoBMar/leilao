@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { BreadcrumbLink, BreadcrumbPage, Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { PageHeader } from "@/components/layout/page-header";
+import { RelistHistoryBlock } from "@/components/listings/relist-history-block";
 import { Alert, AlertDescription, Badge, ButtonLink, Section, SectionTitle, Skeleton } from "@/components/ui";
 import { formatDateTime, formatKm } from "@/lib/format";
 
@@ -94,6 +95,7 @@ export async function LotDetailView({
 
       <div className="grid gap-9 xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] xl:gap-14">
         <div className="grid content-start gap-9">
+          <RelistHistoryBlock history={lot.relist} variant="detailed" />
           {analysis}
           <LotNoticeAuditPanel lotId={lot.id} audit={lot.noticeAudit} />
           <LotDiligencePanel key={lot.id} lotId={lot.id} initial={lot.diligence} privatePlate={lot.privatePlate} />

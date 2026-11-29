@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { RelistHistoryBlock } from "@/components/listings/relist-history-block";
 import { Badge, ButtonLink, Skeleton } from "@/components/ui";
 import { calculateMaxBid } from "@/domain/finance/calculator";
 import { DILIGENCE_ITEMS, summarizeDiligence } from "@/domain/lots/diligence";
@@ -124,6 +125,8 @@ async function LotDossierContent({ params }: Pick<PageProps<"/lotes/[id]/dossie"
         </dl>
         {lot.lotUrl ? <p className="text-caption break-all text-muted">URL de referência: {lot.lotUrl}</p> : null}
       </header>
+
+      <RelistHistoryBlock history={lot.relist} variant="detailed" className="dossier-card" />
 
       <section className="grid gap-3 border-b border-border pb-4">
         <div className="dossier-heading flex flex-wrap items-center justify-between gap-2">

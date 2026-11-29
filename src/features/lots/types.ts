@@ -3,6 +3,7 @@ import type { DamageLevel } from "@/domain/listings/condition";
 import type { LimitFit, PriceEstimate } from "@/domain/listings/estimates";
 import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
 import type { VehicleOrigin } from "@/domain/listings/origin";
+import type { RelistHistory } from "@/domain/listings/relist";
 import type { LotBidStep } from "@/domain/lots/bid-history";
 import type { DiligenceChecklist } from "@/domain/lots/diligence";
 import type { NoticeAuditResult } from "@/domain/lots/notice-audit";
@@ -103,6 +104,8 @@ export type LotDetail = LotListItem & {
   noticeAudit: StoredNoticeAudit | null;
   /** Placa privada registrada no pós-arremate, para atalhos públicos de verificação (D-97). */
   privatePlate: string | null;
+  /** Prováveis reaparições anteriores do mesmo veículo na mesma fonte (D-102). */
+  relist: RelistHistory | null;
   /** Anúncio coletado ligado ao lote: o coletor mantém o lance atual (etapa 3). */
   tracking: {
     sourceName: string;
