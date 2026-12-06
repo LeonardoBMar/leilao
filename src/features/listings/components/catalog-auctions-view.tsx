@@ -46,7 +46,7 @@ export async function CatalogAuctionsView({
         <EmptyState
           icon={Gavel}
           title={filters.ended ? "Nenhum leilão encerrado encontrado" : "Nenhum leilão aberto encontrado"}
-          description="O coletor busca lotes novos a cada 4 horas. Tire um filtro ou aumente a distância."
+          description="O coletor atualiza o catálogo 3 vezes ao dia. Tire um filtro ou aumente a distância."
           action={
             hasFilters ? (
               <ButtonLink
