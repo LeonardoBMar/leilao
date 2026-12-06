@@ -276,10 +276,22 @@ export async function getAnalysisForComparison(
  */
 export async function getCalibration(): Promise<CalibrationItem[]> {
   const user = await requireUser();
+  const eligibleRows = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM (
+      SELECT DISTINCT ON (lot_id) id, outcome, final_bid_cents, analysis_timing, analysis_id
+      FROM results
+      WHERE owner_id = ${user.id}::uuid
+      ORDER BY lot_id ASC, revision DESC
+    ) current_results
+    WHERE outcome = 'sold'
+      AND final_bid_cents IS NOT NULL
+      AND analysis_timing = 'prior'
+      AND analysis_id IS NOT NULL
+  `;
+  if (eligibleRows.length === 0) return [];
+
   const current = await db.result.findMany({
-    where: { ownerId: user.id },
-    orderBy: [{ lotId: "asc" }, { revision: "desc" }],
-    distinct: ["lotId"],
+    where: { ownerId: user.id, id: { in: eligibleRows.map((row) => row.id) } },
     select: {
       lotId: true,
       outcome: true,

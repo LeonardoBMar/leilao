@@ -210,10 +210,22 @@ export async function getLotPostAuctionContext(lotId: string): Promise<LotPostAu
 /** Carteira consolidada de todos os lotes arrematados pelo usuário (aba Carteira em Minhas análises, D-96). */
 export async function getPortfolioOverview(): Promise<PortfolioOverview> {
   const user = await requireUser();
+  const wonRows = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM (
+      SELECT DISTINCT ON (lot_id) id, personal_outcome, final_bid_cents
+      FROM results
+      WHERE owner_id = ${user.id}::uuid
+      ORDER BY lot_id ASC, revision DESC
+    ) current_results
+    WHERE personal_outcome = 'won' AND final_bid_cents IS NOT NULL
+  `;
+  const today = toAppCalendarDate(new Date());
+  if (wonRows.length === 0) {
+    return { summary: summarizePortfolio([], today), items: [] };
+  }
+
   const currentResults = await db.result.findMany({
-    where: { ownerId: user.id },
-    orderBy: [{ lotId: "asc" }, { revision: "desc" }],
-    distinct: ["lotId"],
+    where: { ownerId: user.id, id: { in: wonRows.map((row) => row.id) } },
     select: {
       lotId: true,
       personalOutcome: true,
@@ -245,7 +257,6 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
     },
   });
 
-  const today = toAppCalendarDate(new Date());
   const wonEntries = currentResults.flatMap((result) => {
     if (result.personalOutcome !== "won" || result.finalBidCents === null) return [];
     const finalBid = cents(result.finalBidCents);
@@ -326,41 +337,59 @@ export async function getCostCalibration(): Promise<{
   lots: CostCalibrationLotInput[];
 }> {
   const user = await requireUser();
-  const [currentResults, preferences] = await Promise.all([
-    db.result.findMany({
-      where: { ownerId: user.id },
-      orderBy: [{ lotId: "asc" }, { revision: "desc" }],
-      distinct: ["lotId"],
-      select: {
-        lotId: true,
-        personalOutcome: true,
-        analysisTiming: true,
-        finalBidCents: true,
-        eventAt: true,
-        recordedAt: true,
-        analysis: { select: analysisSelect },
-        lot: {
-          select: {
-            brand: true,
-            model: true,
-            modelYear: true,
-            postAuction: {
-              select: {
-                status: true,
-                listedAt: true,
-                soldAt: true,
-                salePriceCents: true,
-              },
+  const [eligibleRows, preferences] = await Promise.all([
+    db.$queryRaw<{ id: string }[]>`
+      SELECT cr.id FROM (
+        SELECT DISTINCT ON (lot_id) id, lot_id, personal_outcome, analysis_timing, final_bid_cents, analysis_id
+        FROM results
+        WHERE owner_id = ${user.id}::uuid
+        ORDER BY lot_id ASC, revision DESC
+      ) cr
+      INNER JOIN lot_post_auctions lpa ON lpa.lot_id = cr.lot_id AND lpa.owner_id = ${user.id}::uuid
+      WHERE cr.personal_outcome = 'won'
+        AND cr.analysis_timing = 'prior'
+        AND cr.final_bid_cents IS NOT NULL
+        AND cr.analysis_id IS NOT NULL
+        AND lpa.status = 'sold'
+        AND lpa.sale_price_cents > 0
+    `,
+    getUserPreferences(),
+  ]);
+
+  if (eligibleRows.length === 0) {
+    return { summary: summarizeCostCalibration([], preferences.costOverrides), lots: [] };
+  }
+
+  const currentResults = await db.result.findMany({
+    where: { ownerId: user.id, id: { in: eligibleRows.map((row) => row.id) } },
+    select: {
+      lotId: true,
+      personalOutcome: true,
+      analysisTiming: true,
+      finalBidCents: true,
+      eventAt: true,
+      recordedAt: true,
+      analysis: { select: analysisSelect },
+      lot: {
+        select: {
+          brand: true,
+          model: true,
+          modelYear: true,
+          postAuction: {
+            select: {
+              status: true,
+              listedAt: true,
+              soldAt: true,
+              salePriceCents: true,
             },
-            expenses: {
-              select: { category: true, amountCents: true },
-            },
+          },
+          expenses: {
+            select: { category: true, amountCents: true },
           },
         },
       },
-    }),
-    getUserPreferences(),
-  ]);
+    },
+  });
 
   const today = toAppCalendarDate(new Date());
   const lots: CostCalibrationLotInput[] = [];
