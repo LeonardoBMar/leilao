@@ -1,9 +1,8 @@
 import "server-only";
 
-import { isIP } from "node:net";
-
 import type { FetchOutcome, SourceHttp } from "@/sources/types";
 
+import { type DnsLookupFn, resolvePublicUrl, validatePublicUrlSyntax } from "../url-guard";
 import { installExtraCaCertificates } from "./tls";
 
 export const COLLECTOR_USER_AGENT = "LeilaoTracker/1.0 (+https://github.com/LeonardoBMar/leilao)";
@@ -29,6 +28,7 @@ type Options = {
   maxAttempts?: number;
   userAgent?: string;
   fetchImpl?: typeof fetch;
+  lookupHost?: DnsLookupFn;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   random?: () => number;
@@ -66,19 +66,28 @@ export function createPoliteFetcher({
   maxBytes = DEFAULT_MAX_BYTES,
   userAgent = COLLECTOR_USER_AGENT,
   fetchImpl = fetch,
+  lookupHost,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Date.now,
   random = Math.random,
   deadline = Number.POSITIVE_INFINITY,
 }: Options = {}): PoliteFetcher {
   if (fetchImpl === fetch) installExtraCaCertificates();
+  const shouldResolveDns = lookupHost !== undefined || fetchImpl === fetch;
   let lastRequestAt = Number.NEGATIVE_INFINITY;
   let requests = 0;
   let siteFailing = false;
   let deadlineReached = false;
 
+  async function isAllowedTargetUrl(rawUrl: string): Promise<boolean> {
+    if (!validatePublicUrlSyntax(rawUrl).ok) return false;
+    if (!shouldResolveDns) return true;
+    const resolved = await resolvePublicUrl(rawUrl, lookupHost);
+    return resolved.ok;
+  }
+
   async function attempt({ url, form }: Request): Promise<FetchOutcome & { retryAfterMs?: number; retry: boolean }> {
-    if (!isAllowedPublicUrl(url)) {
+    if (!(await isAllowedTargetUrl(url))) {
       return { ok: false, status: null, error: "URL bloqueada pela política do coletor", retry: false };
     }
     if (deadlineReached || now() >= deadline) {
@@ -118,7 +127,7 @@ export function createPoliteFetcher({
           // O tempo da requisição também para no fim da execução.
           signal: AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, deadline - now()))),
         });
-        if (response.url && !isAllowedPublicUrl(response.url)) {
+        if (response.url && !(await isAllowedTargetUrl(response.url))) {
           await response.body?.cancel().catch(() => {});
           return {
             ok: false,
@@ -147,7 +156,7 @@ export function createPoliteFetcher({
             retry: false,
           };
         }
-        if (!isAllowedPublicUrl(nextUrl)) {
+        if (!(await isAllowedTargetUrl(nextUrl))) {
           return {
             ok: false,
             status: null,
@@ -300,55 +309,6 @@ function parseRetryAfter(value: string | null, nowMs: number): number | undefine
   if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
   const dateMs = Date.parse(value);
   return Number.isFinite(dateMs) ? Math.max(0, dateMs - nowMs) : undefined;
-}
-
-function isPrivateIpv4(a: number, b: number): boolean {
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  return false;
-}
-
-function isPrivateIpv6(host: string): boolean {
-  if (host === "::" || host === "::1") return true;
-  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
-  if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
-  if (host.startsWith("::ffff:")) {
-    const mapped = host.slice("::ffff:".length);
-    const dotted = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(mapped);
-    if (dotted) return isPrivateIpv4(Number(dotted[1]), Number(dotted[2]));
-    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
-    if (hex) {
-      const hi = Number.parseInt(hex[1] ?? "0", 16);
-      return isPrivateIpv4(hi >> 8, hi & 0xff);
-    }
-    return true;
-  }
-  return false;
-}
-
-/** Rejeita esquemas não-HTTP(S) e destinos locais/privados (loopback, link-local, RFC 1918 e ULA). */
-function isAllowedPublicUrl(rawUrl: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (host === "" || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false;
-  const ipVersion = isIP(host);
-  if (ipVersion === 4) {
-    const [a, b] = host.split(".").map(Number);
-    return !isPrivateIpv4(a ?? 0, b ?? 0);
-  }
-  if (ipVersion === 6) {
-    return !isPrivateIpv6(host);
-  }
-  return true;
 }
 
 /** Lê a resposta como UTF-8 respeitando `maxBytes`; devolve `null` e cancela o stream se ultrapassar. */

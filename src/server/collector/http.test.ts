@@ -278,6 +278,30 @@ describe("createPoliteFetcher", () => {
     ]);
   });
 
+  it("valida DNS antes do salto de redirecionamento e bloqueia hostnames que resolvem para IP privado", async () => {
+    const clock = fakeClock();
+    const { impl, calls } = fakeFetch([
+      new Response("", { status: 302, headers: { location: "http://metadata.nip.io/latest/meta-data" } }),
+    ]);
+    const fetcher = createPoliteFetcher({
+      fetchImpl: impl,
+      lookupHost: async (host) =>
+        host === "metadata.nip.io"
+          ? [{ address: "169.254.169.254", family: 4 }]
+          : [{ address: "93.184.216.34", family: 4 }],
+      sleep: clock.sleep,
+      now: clock.now,
+      minIntervalMs: 0,
+    });
+
+    expect(await fetcher.get("https://leilao.example/redirect-dns")).toEqual({
+      ok: false,
+      status: null,
+      error: "redirecionamento bloqueado pela política do coletor",
+    });
+    expect(calls.map((c) => c.url)).toEqual(["https://leilao.example/redirect-dns"]);
+  });
+
   it("inclui o código e a mensagem de `error.cause` quando o fetch falha na camada de rede/TLS", async () => {
     const clock = fakeClock();
     const cause = Object.assign(new Error("unable to verify the first certificate"), {
