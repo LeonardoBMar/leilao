@@ -6,6 +6,7 @@ import { type ImportPreviewResult, parseExternalLot } from "@/domain/import/univ
 import type { DamageLevel } from "@/domain/listings/condition";
 import { estimatePrice } from "@/domain/listings/estimates";
 import { type Bps, bps, type Cents, cents } from "@/domain/money";
+import { redactVehicleIds } from "@/domain/redact";
 import { calendarDateToUtc, toZonedDateInput } from "@/lib/dates";
 import { formatBps, formatBRL } from "@/lib/format";
 import { err, ok, type Result } from "@/lib/result";
@@ -13,7 +14,6 @@ import { db, isUniqueViolation } from "@/server/db";
 import { lookupVehicleFipe } from "@/server/fipe/lookup";
 import { fetchExternalLotHtml, type SafeFetchError } from "@/server/import-fetch";
 import { getRecentEstimateIndex } from "@/server/market/sold-sales";
-import { redactVehicleIds } from "@/sources/shared/redact";
 
 /**
  * Serviço de importação universal de lotes externos (D-98).
