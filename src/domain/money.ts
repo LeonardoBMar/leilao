@@ -25,6 +25,9 @@ export function parseBRL(input: string): Cents | null {
   return Number.isSafeInteger(signed) ? cents(signed) : null;
 }
 
+/** Trecho de regex para capturar valores em reais em texto livre (BR com milhar ou ponto decimal). */
+export const BRL_MONEY_CAPTURE = "r\\$\\s*(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
+
 /**
  * Converte valor monetário extraído de texto externo que pode usar vírgula ("1.850,00") ou ponto decimal ("850.00").
  * Evita inflar 100× quando um edital ou página usa ponto com 1 ou 2 casas decimais em vez de separador de milhar.

@@ -1,7 +1,7 @@
 import type { DamageLevel } from "@/domain/listings/condition";
 import type { PriceEstimate } from "@/domain/listings/estimates";
 import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
-import { type Bps, bps, type Cents, cents, parseFlexibleBRL } from "@/domain/money";
+import { type Bps, bps, BRL_MONEY_CAPTURE, type Cents, cents, parseFlexibleBRL } from "@/domain/money";
 import { redactVehicleIds } from "@/domain/redact";
 
 /**
@@ -531,10 +531,12 @@ function extractDamageLevel(folded: string): DamageLevel | null {
 }
 
 function extractBidCents(folded: string): Cents | null {
-  const moneyCapture = "r\\$\\s*(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
   const labeledPatterns = [
-    new RegExp(`(?:lance\\s+atual|maior\\s+lance|ultimo\\s+lance|valor\\s+atual)[^\\n;]{0,30}?${moneyCapture}`, "i"),
-    new RegExp(`(?:lance\\s+inicial|valor\\s+inicial|avaliacao)[^\\n;]{0,30}?${moneyCapture}`, "i"),
+    new RegExp(
+      `(?:lance\\s+atual|maior\\s+lance|ultimo\\s+lance|valor\\s+atual)[^\\n;]{0,30}?${BRL_MONEY_CAPTURE}`,
+      "i",
+    ),
+    new RegExp(`(?:lance\\s+inicial|valor\\s+inicial|avaliacao)[^\\n;]{0,30}?${BRL_MONEY_CAPTURE}`, "i"),
   ];
   for (const pattern of labeledPatterns) {
     const match = pattern.exec(folded);
@@ -559,9 +561,8 @@ function extractCommissionBps(folded: string): Bps | null {
 }
 
 function extractAdminFeeCents(folded: string): Cents | null {
-  const moneyCapture = "r\\$\\s*(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
   const match = new RegExp(
-    `(?:taxa\\s+(?:administrativa|de\\s+logistica|de\\s+patio|operacional)|despesas?\\s+(?:administrativas?|de\\s+logistica|de\\s+patio))[^;\\n]{0,60}?${moneyCapture}`,
+    `(?:taxa\\s+(?:administrativa|de\\s+logistica|de\\s+patio|operacional)|despesas?\\s+(?:administrativas?|de\\s+logistica|de\\s+patio))[^;\\n]{0,60}?${BRL_MONEY_CAPTURE}`,
     "i",
   ).exec(folded);
   if (!match?.[1]) return null;
