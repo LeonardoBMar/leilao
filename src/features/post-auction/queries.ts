@@ -1,5 +1,7 @@
 import "server-only";
 
+import { z } from "zod";
+
 import type { AnalysisInputs } from "@/domain/finance/calculator";
 import { bps, type Cents, cents } from "@/domain/money";
 import {
@@ -207,18 +209,22 @@ export async function getLotPostAuctionContext(lotId: string): Promise<LotPostAu
   };
 }
 
+const idRowsSchema = z.array(z.object({ id: z.uuid() }));
+
 /** Carteira consolidada de todos os lotes arrematados pelo usuário (aba Carteira em Minhas análises, D-96). */
 export async function getPortfolioOverview(): Promise<PortfolioOverview> {
   const user = await requireUser();
-  const wonRows = await db.$queryRaw<{ id: string }[]>`
-    SELECT id FROM (
-      SELECT DISTINCT ON (lot_id) id, personal_outcome, final_bid_cents
-      FROM results
-      WHERE owner_id = ${user.id}::uuid
-      ORDER BY lot_id ASC, revision DESC
-    ) current_results
-    WHERE personal_outcome = 'won' AND final_bid_cents IS NOT NULL
-  `;
+  const wonRows = idRowsSchema.parse(
+    await db.$queryRaw`
+      SELECT id FROM (
+        SELECT DISTINCT ON (lot_id) id, personal_outcome, final_bid_cents
+        FROM results
+        WHERE owner_id = ${user.id}::uuid
+        ORDER BY lot_id ASC, revision DESC
+      ) current_results
+      WHERE personal_outcome = 'won' AND final_bid_cents IS NOT NULL
+    `,
+  );
   const today = toAppCalendarDate(new Date());
   if (wonRows.length === 0) {
     return { summary: summarizePortfolio([], today), items: [] };
@@ -337,8 +343,8 @@ export async function getCostCalibration(): Promise<{
   lots: CostCalibrationLotInput[];
 }> {
   const user = await requireUser();
-  const [eligibleRows, preferences] = await Promise.all([
-    db.$queryRaw<{ id: string }[]>`
+  const [rawEligibleRows, preferences] = await Promise.all([
+    db.$queryRaw`
       SELECT cr.id FROM (
         SELECT DISTINCT ON (lot_id) id, lot_id, personal_outcome, analysis_timing, final_bid_cents, analysis_id
         FROM results
@@ -355,6 +361,7 @@ export async function getCostCalibration(): Promise<{
     `,
     getUserPreferences(),
   ]);
+  const eligibleRows = idRowsSchema.parse(rawEligibleRows);
 
   if (eligibleRows.length === 0) {
     return { summary: summarizeCostCalibration([], preferences.costOverrides), lots: [] };
@@ -362,6 +369,7 @@ export async function getCostCalibration(): Promise<{
 
   const currentResults = await db.result.findMany({
     where: { ownerId: user.id, id: { in: eligibleRows.map((row) => row.id) } },
+    orderBy: { lotId: "asc" },
     select: {
       lotId: true,
       personalOutcome: true,
