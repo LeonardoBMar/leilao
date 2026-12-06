@@ -180,7 +180,7 @@ const positionProjectionSelect = {
     where: { status: "fixed" },
     orderBy: { version: "desc" },
     take: 1,
-    select: { isViable: true, maxBidCents: true, fixedAt: true },
+    select: { isViable: true, maxBidCents: true, version: true, fixedAt: true },
   },
 } satisfies Prisma.LotSelect;
 
@@ -192,6 +192,8 @@ function limitOfProjection(row: PositionProjectionRow) {
     ? toFixedLimit({
         isViable: latestFixed.isViable,
         maxBid: latestFixed.maxBidCents === null ? null : cents(latestFixed.maxBidCents),
+        version: latestFixed.version,
+        fixedAt: latestFixed.fixedAt,
       })
     : null;
 }
