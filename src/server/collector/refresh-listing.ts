@@ -131,7 +131,7 @@ export async function refreshTrackedListingForOwner(
           fetched.redirected ?? false,
         );
         if (marked) {
-          await recordTrackedResults(now);
+          await recordTrackedResults(now, { listingId: lot.listing.id, ownerId });
           return { ok: true, value: { currentBid: null, status: "gone", checkedAt: now, lotsUpdated: 0 } };
         }
       }
@@ -154,8 +154,9 @@ export async function refreshTrackedListingForOwner(
       loadActiveRegions(),
     ]);
     await saveListing(lot.listing.sourceId, fetched.value, { now, place, regions });
-    const lotsUpdated = await syncTrackedLots(now);
-    await recordTrackedResults(now);
+    const scope = { listingId: lot.listing.id, ownerId };
+    const lotsUpdated = await syncTrackedLots(now, scope);
+    await recordTrackedResults(now, scope);
 
     return {
       ok: true,

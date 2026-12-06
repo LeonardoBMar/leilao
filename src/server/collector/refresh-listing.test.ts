@@ -145,6 +145,6 @@ describe("refreshTrackedListingForOwner", () => {
       ok: true,
       value: { currentBid: null, status: "gone", checkedAt: NOW, lotsUpdated: 0 },
     });
-    expect(recordTrackedResultsMock).toHaveBeenCalledWith(NOW);
+    expect(recordTrackedResultsMock).toHaveBeenCalledWith(NOW, { listingId: "lst-1", ownerId: "owner-5" });
   });
 });

@@ -9,16 +9,26 @@ import { db, isUniqueViolation } from "../db";
 
 const toCents = (value: number | null) => (value === null ? null : cents(value));
 
+export type TrackedLotScope = {
+  listingId?: string;
+  ownerId?: string;
+};
+
 /**
  * Acompanhamento automático (etapa 3, D-34): leva o lance dos anúncios lidos nesta execução para os lotes ligados a
- * eles, de todos os usuários (lotes ativos). Só altera lance atual e data da observação (e o `updated_at`); o resto
- * do lote é do usuário.
+ * eles (ou restrito a `scope` no refresh sob demanda). Só altera lance atual e data da observação (e o `updated_at`);
+ * o resto do lote é do usuário.
  * Devolve quantos lotes mudaram.
  */
-export async function syncTrackedLots(since: Date): Promise<number> {
+export async function syncTrackedLots(since: Date, scope?: TrackedLotScope): Promise<number> {
   const lots = await db.lot.findMany({
     // Lote arquivado saiu do acompanhamento: fica com o último lance que tinha.
-    where: { archivedAt: null, listing: { lastCheckedAt: { gte: since } } },
+    where: {
+      archivedAt: null,
+      ...(scope?.listingId ? { listingId: scope.listingId } : {}),
+      ...(scope?.ownerId ? { ownerId: scope.ownerId } : {}),
+      listing: { lastCheckedAt: { gte: since } },
+    },
     select: {
       id: true,
       currentBidCents: true,
@@ -58,9 +68,15 @@ export async function syncTrackedLots(since: Date): Promise<number> {
  */
 export async function recordTrackedResults(
   now: Date,
+  scope?: TrackedLotScope,
 ): Promise<{ recorded: number; failures: { lotId: string; error: unknown }[] }> {
   const lots = await db.lot.findMany({
-    where: { results: { none: {} }, listing: { status: { in: ["sold", "unsold", "withdrawn"] } } },
+    where: {
+      results: { none: {} },
+      ...(scope?.listingId ? { listingId: scope.listingId } : {}),
+      ...(scope?.ownerId ? { ownerId: scope.ownerId } : {}),
+      listing: { status: { in: ["sold", "unsold", "withdrawn"] } },
+    },
     select: {
       id: true,
       ownerId: true,
