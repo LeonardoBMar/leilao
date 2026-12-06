@@ -24,6 +24,14 @@ const frameworkImports = {
   ],
   message: "src/domain é TypeScript puro: sem framework, UI, I/O ou infraestrutura.",
 };
+const domainSourceImports = {
+  group: ["@/sources", "@/sources/*"],
+  message: "src/domain não importa src/sources (evita ciclo de camadas; mova a regra pura para src/domain).",
+};
+const domainLibImports = {
+  group: ["@/lib", "@/lib/*"],
+  message: "src/domain não importa src/lib (ARCHITECTURE §3).",
+};
 const libLayerImports = {
   group: ["@/app/*", "@/features/*", "@/server/*", "@/components/*"],
   message: "src/lib não importa camadas acima nem src/server.",
@@ -131,7 +139,16 @@ export default defineConfig([
   },
   {
     files: ["src/domain/**"],
-    rules: { "no-restricted-imports": ["error", { patterns: [dbImports, frameworkImports] }] },
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [dbImports, frameworkImports, domainSourceImports, domainLibImports] },
+      ],
+    },
+  },
+  {
+    files: ["src/domain/**/*.test.ts"],
+    rules: { "no-restricted-imports": ["error", { patterns: [dbImports, frameworkImports, domainSourceImports] }] },
   },
   {
     // Adaptadores de fonte (D-27): puros, recebem texto e devolvem dado validado. Rede e banco ficam no coletor.

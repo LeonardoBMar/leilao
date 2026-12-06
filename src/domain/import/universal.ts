@@ -2,7 +2,7 @@ import type { DamageLevel } from "@/domain/listings/condition";
 import type { PriceEstimate } from "@/domain/listings/estimates";
 import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
 import { type Bps, bps, type Cents, cents, parseFlexibleBRL } from "@/domain/money";
-import { redactVehicleIds } from "@/sources/shared/redact";
+import { redactVehicleIds } from "@/domain/redact";
 
 /**
  * Parsers universais de lotes externos (D-98): extraem dados estruturados de páginas/textos de
