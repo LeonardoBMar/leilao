@@ -152,20 +152,18 @@ export async function runCollection({
     warnings.push(message);
     console.warn(`aviso: ${message}`);
   };
-  // Valor de mercado (D-51): primeiro a tabela do mês que faltar no catálogo (baixada do dataset), depois o casamento,
-  // junto com as fontes (o que já estava pendente) e, depois delas, por pouco tempo, para os anúncios gravados no fim.
-  // Tudo antes dos alertas, que olham o % do mercado. Problema aqui é aviso: o resto fica para a próxima execução.
-  const imports = (catalog && fipe === undefined ? ensureFipeCatalog({ now: startedAt }) : Promise.resolve([])).then(
-    (results: FipeImportResult[]) => {
-      for (const result of results) {
-        if (result.kind === "failed") warn(`tabela FIPE ${result.month}: ${result.error}`);
-      }
-      return results;
-    },
-  );
+  // Valor de mercado (D-51): importa a tabela FIPE faltante antes do pico das 11 fontes para evitar
+  // disputa da transação longa de importação pelo pool de conexões; nos demais dias é uma consulta rápida.
+  const fipeImports: FipeImportResult[] =
+    catalog && fipe === undefined ? await ensureFipeCatalog({ now: startedAt }) : [];
+  for (const result of fipeImports) {
+    if (result.kind === "failed") warn(`tabela FIPE ${result.month}: ${result.error}`);
+  }
+  const poolSize = env.DB_POOL_MAX ?? 5;
+  const enrichDuringConcurrency = Math.max(1, Math.min(3, Math.floor(poolSize / 3)));
+  const enrichTailConcurrency = Math.max(2, Math.min(8, poolSize - 1));
   let fipeStopped = false;
   const enrich = async (until: number, concurrency: number) => {
-    await imports;
     if (!catalog || fipeStopped) return 0;
     try {
       const summary = await enrichMarketValues({ catalog, now, deadline: until, concurrency });
@@ -196,10 +194,11 @@ export async function runCollection({
         }),
       ),
     ),
-    isTrackedOnly ? Promise.resolve(0) : enrich(deadline, 3),
+    isTrackedOnly ? Promise.resolve(0) : enrich(deadline, enrichDuringConcurrency),
   ]);
-  const marketValuesMatched = isTrackedOnly ? 0 : matchedDuring + (await enrich(now().getTime() + FIPE_TAIL_MS, 8));
-  const fipeImports = await imports;
+  const marketValuesMatched = isTrackedOnly
+    ? 0
+    : matchedDuring + (await enrich(now().getTime() + FIPE_TAIL_MS, enrichTailConcurrency));
 
   // Lance e resultado dos lotes ligados, com o que foi lido. Falha aqui não impede os alertas.
   let lotsUpdated = 0;
@@ -421,10 +420,11 @@ async function collectListings(input: {
     listReadAt = discovery.complete && !emptyWithOpen ? seenAt : null;
 
     // Lotes acompanhados primeiro: o lance deles é o que o usuário está olhando.
-    const due = [
-      ...(await findTrackedVisits(source.id, now(), maxVisits)),
-      ...(await findDueVisits(source.id, now(), maxVisits)),
-    ];
+    const [trackedDue, regularDue] = await Promise.all([
+      findTrackedVisits(source.id, now(), maxVisits),
+      findDueVisits(source.id, now(), maxVisits),
+    ]);
+    const due = [...trackedDue, ...regularDue];
     visits = planVisits({ due, discovered: discovery.listings, knownIds, budget: maxVisits });
   }
 
