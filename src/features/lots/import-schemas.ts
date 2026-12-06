@@ -83,7 +83,10 @@ export const confirmImportFormSchema = z
     commissionRateBps: optionalPercentBps,
     otherFees: optionalBrlAmount("Outras taxas inválidas."),
     fipeValue: optionalBrlAmount("Valor FIPE inválido."),
-    fipeRefMonth: optionalText().refine((v) => v === undefined || /^\d{4}-\d{2}$/.test(v), "Mês FIPE inválido."),
+    fipeRefMonth: optionalText().refine(
+      (v) => v === undefined || /^\d{4}-(0[1-9]|1[0-2])$/.test(v),
+      "Mês FIPE inválido.",
+    ),
     city: boundedOptionalText(80),
     state: optionalText()
       .transform((v) => (v ? v.toUpperCase() : undefined))

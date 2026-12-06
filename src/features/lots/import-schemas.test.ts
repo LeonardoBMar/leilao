@@ -49,6 +49,7 @@ describe("confirmImportFormSchema", () => {
       modelYear: "2022",
     };
     expect(confirmImportFormSchema.safeParse({ ...base, fipeRefMonth: "2026-11" }).success).toBe(true);
+    expect(confirmImportFormSchema.safeParse({ ...base, fipeRefMonth: "2026-13" }).success).toBe(false);
     expect(confirmImportFormSchema.safeParse({ ...base, fipeRefMonth: "2026-99-01" }).success).toBe(false);
     expect(confirmImportFormSchema.safeParse({ ...base, manufactureYear: "2023", modelYear: "2022" }).success).toBe(
       false,

@@ -65,7 +65,7 @@ export function GET(): NextResponse {
           parameters: [
             { name: "brand", in: "query", required: true, schema: { type: "string", minLength: 1, maxLength: 60 } },
             { name: "model", in: "query", required: true, schema: { type: "string", minLength: 1, maxLength: 100 } },
-            { name: "year", in: "query", required: true, schema: { type: "integer", minimum: 1950 } },
+            { name: "year", in: "query", required: true, schema: { type: "integer", minimum: 1950, maximum: 2100 } },
             {
               name: "damageLevel",
               in: "query",
