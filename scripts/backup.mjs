@@ -141,8 +141,8 @@ async function dumpTableToNdjsonGzip(client, tablesDir, { name, orderBy }, onRow
     gzip.end();
     await pipeDone;
   } catch (error) {
-    gzip.destroy();
-    output.destroy();
+    // Passa o erro original para `gzip.destroy` para que `pipeline` feche `output` sem sobrescrever com ERR_STREAM_PREMATURE_CLOSE.
+    gzip.destroy(error instanceof Error ? error : new Error(String(error)));
     await pipeDone.catch(() => {});
     throw pipeError ?? error;
   } finally {
