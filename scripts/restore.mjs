@@ -104,7 +104,10 @@ async function openBackupSource(backupDir) {
       if (seen !== entry.rows) {
         throw new Error(`Contagem divergente em ${table}: esperado ${entry.rows}, lido ${seen}.`);
       }
-      if (entry.sha256 && hash.digest("hex") !== entry.sha256) {
+      if (typeof entry.sha256 !== "string" || entry.sha256.length === 0) {
+        throw new Error(`Checksum SHA-256 ausente no manifest para ${table} (${entry.file}).`);
+      }
+      if (hash.digest("hex") !== entry.sha256) {
         throw new Error(`Checksum SHA-256 inválido em ${table} (${entry.file}).`);
       }
     }
