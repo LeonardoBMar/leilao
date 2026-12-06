@@ -34,6 +34,13 @@ export function listingContractProblems(
       `${field} fora da faixa de centavos`,
     );
   }
+  const price = listing.currentBid ?? listing.minimumBid;
+  if (listing.marketValue !== null && listing.marketValue > 0 && price !== null && price >= 0) {
+    check(
+      Math.round((price * 10_000) / listing.marketValue) <= MAX_CENTS,
+      "razão preço/valor de mercado excede o limite int4",
+    );
+  }
   const { commissionRate } = listing.costs;
   check(
     commissionRate === null || (Number.isInteger(commissionRate) && commissionRate >= 0 && commissionRate <= MAX_BPS),

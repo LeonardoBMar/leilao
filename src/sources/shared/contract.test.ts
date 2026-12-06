@@ -77,4 +77,14 @@ describe("listingContractProblems", () => {
       "ano de fabricação inválido (2150)",
     ]);
   });
+
+  it("rejeita razão preço/valor de mercado que estoura int4 em listings.market_ratio_bps", () => {
+    const overflow = makeListing({
+      minimumBid: cents(500_000),
+      marketValue: cents(1),
+    });
+    expect(listingContractProblems(overflow, { externalId: BASE_ID, url: BASE_URL })).toEqual([
+      "razão preço/valor de mercado excede o limite int4",
+    ]);
+  });
 });

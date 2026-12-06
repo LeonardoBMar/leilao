@@ -10,6 +10,7 @@ import { DEFAULT_REGION, type RegionConfig, resolveRegion } from "@/domain/listi
 import { nextCheckAt, retryAfterFailure, TRACKED_REFRESH_MS } from "@/domain/listings/schedule";
 import type { ListingInput } from "@/domain/listings/types";
 import { vehicleKey } from "@/domain/listings/vehicle-key";
+import { cents } from "@/domain/money";
 import type { Prisma } from "@/generated/prisma/client";
 
 import { db } from "../db";
@@ -22,6 +23,16 @@ import { changedFields } from "./changes";
 
 /** A transação faz até três idas ao banco; com latência alta (ex.: máquina local → EUA) o padrão de 5 s não basta. */
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
+
+/**
+ * Piso de valor de mercado plausível (R$ 100,00): descarta valores simbólicos (R$ 0,01 / R$ 1,00) vindos de sites
+ * e garante matematicamente que `round(price_cents * 10000 / market_value_cents)` nunca estoura `int4`.
+ */
+const MIN_PLAUSIBLE_MARKET_VALUE_CENTS = 10_000;
+
+function sanitizeMarketValue(value: number | null): number | null {
+  return value !== null && value >= MIN_PLAUSIBLE_MARKET_VALUE_CENTS ? value : null;
+}
 
 type Place = Coordinates & { ibgeCode: number };
 export type PlaceLookup = (city: string | null, state: string | null) => Place | null;
@@ -283,17 +294,31 @@ export async function saveListing(
       where: { sourceId_externalId: { sourceId, externalId: input.externalId } },
       select: storedListingSelect,
     });
+    const previousMarket = previous && {
+      ...previous,
+      marketValueCents: sanitizeMarketValue(previous.marketValueCents),
+      origin: previous.marketValueOrigin,
+    };
+    const safeInputMarketValue = sanitizeMarketValue(input.marketValue);
     const marketValue = marketValueFields(
-      marketValueOnSave(previous && { ...previous, origin: previous.marketValueOrigin }, {
+      marketValueOnSave(previousMarket, {
         ...input.vehicle,
-        marketValue: input.marketValue,
+        marketValue: safeInputMarketValue === null ? null : cents(safeInputMarketValue),
       }),
     );
+    // Se havia valor simbólico legado (< R$ 100) no banco e o `keep` manteve, limpa explicitamente para evitar overflow.
+    const cleanLegacyMarket =
+      previous !== null &&
+      previous.marketValueCents !== null &&
+      previous.marketValueCents < MIN_PLAUSIBLE_MARKET_VALUE_CENTS &&
+      !("marketValueCents" in marketValue)
+        ? { marketValueCents: null, marketValueOrigin: null }
+        : {};
     const listing = previous
       ? await tx.listing.update({
           where: { id: previous.id },
           // Só o que mudou (D-81): a maioria das revisitas não muda lance nem situação.
-          data: { ...changedFields(previous, { ...fields, ...marketValue }), ...visit },
+          data: { ...changedFields(previous, { ...fields, ...marketValue, ...cleanLegacyMarket }), ...visit },
           select: { id: true },
         })
       : await tx.listing.upsert({
