@@ -130,7 +130,6 @@ export async function runCollection({
   fipe,
 }: RunOptions): Promise<CollectionSummary> {
   const startedAt = now();
-  const deadline = startedAt.getTime() + budgetMs;
   const isTrackedOnly = mode === "tracked";
   const catalog = isTrackedOnly
     ? null
@@ -154,14 +153,22 @@ export async function runCollection({
   };
   // Valor de mercado (D-51): importa a tabela FIPE faltante antes do pico das 11 fontes para evitar
   // disputa da transação longa de importação pelo pool de conexões; nos demais dias é uma consulta rápida.
-  const fipeImports: FipeImportResult[] =
-    catalog && fipe === undefined ? await ensureFipeCatalog({ now: startedAt }) : [];
-  for (const result of fipeImports) {
-    if (result.kind === "failed") warn(`tabela FIPE ${result.month}: ${result.error}`);
+  let fipeImports: FipeImportResult[] = [];
+  if (catalog && fipe === undefined) {
+    try {
+      fipeImports = await ensureFipeCatalog({ now: startedAt });
+      for (const result of fipeImports) {
+        if (result.kind === "failed") warn(`tabela FIPE ${result.month}: ${result.error}`);
+      }
+    } catch (error) {
+      warn(`tabela FIPE: ${describeError(error)}`);
+    }
   }
+  // Orçamento das fontes começa após eventual importação mensal da FIPE para não comer o tempo de coleta.
+  const deadline = now().getTime() + budgetMs;
   const poolSize = env.DB_POOL_MAX ?? 5;
   const enrichDuringConcurrency = Math.max(1, Math.min(3, Math.floor(poolSize / 3)));
-  const enrichTailConcurrency = Math.max(2, Math.min(8, poolSize - 1));
+  const enrichTailConcurrency = Math.max(1, Math.min(8, poolSize - 1));
   let fipeStopped = false;
   const enrich = async (until: number, concurrency: number) => {
     if (!catalog || fipeStopped) return 0;
