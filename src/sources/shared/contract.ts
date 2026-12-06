@@ -1,3 +1,4 @@
+import { MIN_PLAUSIBLE_MARKET_VALUE_CENTS } from "@/domain/listings/fipe-match";
 import { LISTING_STATUSES, type ListingInput, toListingCategory } from "@/domain/listings/types";
 import { MAX_BPS, MAX_CENTS } from "@/domain/money";
 
@@ -35,7 +36,13 @@ export function listingContractProblems(
     );
   }
   const price = listing.currentBid ?? listing.minimumBid;
-  if (listing.marketValue !== null && listing.marketValue > 0 && price !== null && price >= 0) {
+  // Valores simbólicos (< R$ 100) são descartados para a fila FIPE em `marketValueOnSave` sem perder o anúncio.
+  if (
+    listing.marketValue !== null &&
+    listing.marketValue >= MIN_PLAUSIBLE_MARKET_VALUE_CENTS &&
+    price !== null &&
+    price >= 0
+  ) {
     check(
       Math.round((price * 10_000) / listing.marketValue) <= MAX_CENTS,
       "razão preço/valor de mercado excede o limite int4",

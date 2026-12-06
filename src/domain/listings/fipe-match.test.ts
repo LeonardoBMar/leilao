@@ -379,8 +379,16 @@ describe("mês de referência", () => {
 describe("marketValueOnSave", () => {
   const vehicle = { brand: "VW", model: "GOL", modelYear: 2012, category: "Carros" };
 
-  it("valor da fonte sempre vale", () => {
-    expect(marketValueOnSave(null, { ...vehicle, marketValue: cents(100) })).toEqual({ kind: "source", value: 100 });
+  it("valor da fonte plausível vale e valor simbólico (< R$ 100) é descartado para a fila FIPE", () => {
+    expect(marketValueOnSave(null, { ...vehicle, marketValue: cents(2_500_000) })).toEqual({
+      kind: "source",
+      value: 2_500_000,
+    });
+    expect(marketValueOnSave(null, { ...vehicle, marketValue: cents(1) })).toEqual({ kind: "clear" });
+    expect(marketValueOnSave(null, { ...vehicle, marketValue: cents(100) })).toEqual({ kind: "clear" });
+    expect(marketValueOnSave({ ...vehicle, origin: "fipe_version" }, { ...vehicle, marketValue: cents(1) })).toEqual({
+      kind: "keep",
+    });
   });
 
   it("anúncio novo, ou fonte que deixou de informar: sem valor e pendente", () => {

@@ -78,13 +78,11 @@ describe("listingContractProblems", () => {
     ]);
   });
 
-  it("rejeita razão preço/valor de mercado que estoura int4 em listings.market_ratio_bps", () => {
-    const overflow = makeListing({
+  it("não descarta anúncio quando a fonte envia valor de mercado simbólico (sanitizado para FIPE em marketValueOnSave)", () => {
+    const symbolic = makeListing({
       minimumBid: cents(500_000),
       marketValue: cents(1),
     });
-    expect(listingContractProblems(overflow, { externalId: BASE_ID, url: BASE_URL })).toEqual([
-      "razão preço/valor de mercado excede o limite int4",
-    ]);
+    expect(listingContractProblems(symbolic, { externalId: BASE_ID, url: BASE_URL })).toEqual([]);
   });
 });

@@ -842,11 +842,19 @@ type VehicleIdentity = {
  *   valor casado não serve mais).
  * - `keep`: a fonte não informa e o valor casado na FIPE (ou a tentativa sem sucesso) continua valendo.
  */
+/**
+ * Piso de valor de mercado plausível (R$ 100,00): descarta valores simbólicos (R$ 0,01 / R$ 1,00) vindos de sites
+ * e garante matematicamente que `round(price_cents * 10000 / market_value_cents)` nunca estoura `int4`.
+ */
+export const MIN_PLAUSIBLE_MARKET_VALUE_CENTS = 10_000;
+
 export function marketValueOnSave(
   previous: (VehicleIdentity & { origin: MarketValueOrigin | null }) | null,
   input: VehicleIdentity & { marketValue: Cents | null },
 ): { kind: "source"; value: Cents } | { kind: "clear" } | { kind: "keep" } {
-  if (input.marketValue !== null) return { kind: "source", value: input.marketValue };
+  const sourceValue =
+    input.marketValue !== null && input.marketValue >= MIN_PLAUSIBLE_MARKET_VALUE_CENTS ? input.marketValue : null;
+  if (sourceValue !== null) return { kind: "source", value: sourceValue };
   if (previous === null || previous.origin === "source") return { kind: "clear" };
   const changed =
     previous.brand !== input.brand ||
