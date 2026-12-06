@@ -70,7 +70,7 @@
 npm run backup
 ```
 
-- **Gera** `backups/<data>/database.json` (tabelas do domínio, catálogo coletado, correlações `fipe_matches`, monitores, alertas, sugestões dispensadas e migrations aplicadas) e, com `SUPABASE_SECRET_KEY`, a pasta `backups/<data>/photos/`.
+- **Gera** `backups/<data>/manifest.json` e `backups/<data>/tables/*.ndjson.gz` (`format: 2`, exportado em streaming via cursor SQL com checksum SHA-256 por tabela; cobre tabelas do domínio, catálogo coletado, correlações `fipe_matches`, monitores, alertas, sugestões dispensadas, preferências, perfis e migrations aplicadas) e, com `SUPABASE_SECRET_KEY`, a pasta `backups/<data>/photos/`. O `restore.mjs` segue compatível com backups antigos (`format: 1`, `database.json`).
 - **Leitura consistente:** as tabelas são lidas numa única transação somente leitura.
 - **`backups/` não é versionada.**
 - **Backups do plano Supabase:** o plano Free não oferece backups para download; o Pro mantém 7 dias diários. Este script vale para qualquer plano e é a fonte principal.
