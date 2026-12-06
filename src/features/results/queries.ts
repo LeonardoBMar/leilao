@@ -139,8 +139,8 @@ export const getLotResultContext = cache(async (lotId: string): Promise<LotResul
 
 /** Versão em lote de `getLotResultContext` para evitar consultas N+1 em listas (ex.: `PendingItems` do dashboard). */
 export async function getLotResultContexts(lotIds: string[]): Promise<Map<string, LotResultContext>> {
-  if (lotIds.length === 0) return new Map();
   const user = await requireUser();
+  if (lotIds.length === 0) return new Map();
   const now = new Date();
   const lots = await db.lot.findMany({
     where: { id: { in: lotIds }, ownerId: user.id },
