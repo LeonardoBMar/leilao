@@ -16,7 +16,8 @@ import {
  * e a API v1 (`POST /api/v1/lots/import`, `GET /api/v1/market/evaluate`, `GET /api/v1/openapi.json`, D-98).
  */
 
-const currentMaxYear = new Date().getUTCFullYear() + 2;
+const MAX_VEHICLE_YEAR = 2100;
+const isWithinCurrentYearBound = (year: number): boolean => year <= new Date().getUTCFullYear() + 2;
 
 const boundedOptionalText = (max: number) =>
   optionalText().refine((value) => value === undefined || value.length <= max, `Máximo de ${max} caracteres.`);
@@ -58,13 +59,16 @@ export const confirmImportFormSchema = z
     brand: boundedRequiredText("Informe a marca.", 60),
     model: boundedRequiredText("Informe o modelo.", 80),
     vehicleVersion: boundedOptionalText(120),
-    manufactureYear: optionalInt(1950, currentMaxYear, "Ano de fabricação inválido."),
+    manufactureYear: optionalInt(1950, MAX_VEHICLE_YEAR, "Ano de fabricação inválido.").refine(
+      (year) => year === undefined || isWithinCurrentYearBound(year),
+      "Ano de fabricação inválido.",
+    ),
     modelYear: z
       .string()
       .transform((v) => v.trim())
       .refine((v) => /^\d{4}$/.test(v), "Informe o ano modelo (4 dígitos).")
       .transform(Number)
-      .refine((year) => year >= 1950 && year <= currentMaxYear, "Ano modelo fora da faixa válida."),
+      .refine((year) => year >= 1950 && isWithinCurrentYearBound(year), "Ano modelo fora da faixa válida."),
     mileageKm: optionalInt(0, 2_000_000, "Quilometragem inválida."),
     fuel: boundedOptionalText(40),
     damageLevel: z
@@ -108,8 +112,20 @@ export const apiImportLotSchema = z
     brand: z.string().trim().min(1).max(60),
     model: z.string().trim().min(1).max(80),
     vehicleVersion: z.string().trim().max(120).nullable().optional(),
-    manufactureYear: z.number().int().min(1950).max(currentMaxYear).nullable().optional(),
-    modelYear: z.number().int().min(1950).max(currentMaxYear),
+    manufactureYear: z
+      .number()
+      .int()
+      .min(1950)
+      .max(MAX_VEHICLE_YEAR)
+      .refine(isWithinCurrentYearBound, "Ano de fabricação fora da faixa válida.")
+      .nullable()
+      .optional(),
+    modelYear: z
+      .number()
+      .int()
+      .min(1950)
+      .max(MAX_VEHICLE_YEAR)
+      .refine(isWithinCurrentYearBound, "Ano modelo fora da faixa válida."),
     mileageKm: z.number().int().min(0).max(2_000_000).nullable().optional(),
     fuel: z.string().trim().max(40).nullable().optional(),
     damageLevel: z.enum(DAMAGE_LEVELS).nullable().optional(),
@@ -145,7 +161,12 @@ export type ApiImportLotPayload = z.infer<typeof apiImportLotSchema>;
 export const apiEvaluateMarketQuerySchema = z.object({
   brand: z.string().trim().min(1).max(60),
   model: z.string().trim().min(1).max(100),
-  year: z.coerce.number().int().min(1950).max(currentMaxYear),
+  year: z.coerce
+    .number()
+    .int()
+    .min(1950)
+    .max(MAX_VEHICLE_YEAR)
+    .refine(isWithinCurrentYearBound, "Ano fora da faixa válida."),
   damageLevel: z.enum(DAMAGE_LEVELS).optional(),
   mileageKm: z.coerce.number().int().min(0).max(2_000_000).optional(),
   fipeCents: z.coerce
