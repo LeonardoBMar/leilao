@@ -143,7 +143,8 @@ async function dumpTableToNdjsonGzip(client, tablesDir, { name, orderBy }, onRow
   } catch (error) {
     gzip.destroy();
     output.destroy();
-    throw error;
+    await pipeDone.catch(() => {});
+    throw pipeError ?? error;
   } finally {
     await client.query(`CLOSE "${cursorName}"`).catch(() => {});
   }
