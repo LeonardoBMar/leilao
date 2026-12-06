@@ -107,6 +107,7 @@ export async function createDraft(lotId: string, sourceId?: string): Promise<Res
       : draftDefaults(UNKNOWN_VEHICLE, null, preferences?.costOverrides));
 
   try {
+    const createdAt = new Date();
     const draft = await db.$transaction(async (tx) => {
       const { _max } = await tx.analysis.aggregate({ where: { lotId, ownerId: user.id }, _max: { version: true } });
       return tx.analysis.create({
@@ -116,6 +117,9 @@ export async function createDraft(lotId: string, sourceId?: string): Promise<Res
           lotId,
           version: (_max.version ?? 0) + 1,
           status: "draft",
+          // Igualar createdAt/updatedAt no INSERT evita drift de relógio entre app e Postgres em isUnreviewedDefaultDraft.
+          createdAt,
+          updatedAt: createdAt,
           // Com resultado já registrado, a análise nasce marcada como feita conhecendo o desfecho (SPEC §10).
           knownResultAtCreation: lot._count.results > 0,
         },

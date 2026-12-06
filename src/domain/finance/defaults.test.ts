@@ -222,8 +222,15 @@ describe("isUnreviewedDefaultDraft", () => {
   const createdAt = new Date("2026-10-01T12:00:00Z");
   const defaultNotes = `${DEFAULT_DRAFT_NOTES_PREFIX} (revise antes de fixar):\n- exemplo`;
 
-  it("marca verdadeiro quando as notas são padrão e nunca foi editado", () => {
+  it("marca verdadeiro quando as notas são padrão e nunca foi editado (mesmo com leve skew de criação)", () => {
     expect(isUnreviewedDefaultDraft({ createdAt, updatedAt: createdAt, notes: defaultNotes })).toBe(true);
+    expect(
+      isUnreviewedDefaultDraft({
+        createdAt,
+        updatedAt: new Date(createdAt.getTime() + 350),
+        notes: defaultNotes,
+      }),
+    ).toBe(true);
   });
 
   it("marca falso quando foi editado depois da criação ou teve notas alteradas", () => {

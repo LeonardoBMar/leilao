@@ -134,6 +134,8 @@ async function createFromListing(listingId: string): Promise<Result<AddToTracker
           lotId: created.id,
           version: 1,
           status: "draft",
+          createdAt: now,
+          updatedAt: now,
           // Anúncio já encerrado: a análise é feita conhecendo o desfecho e fica fora do indicador (SPEC §10).
           knownResultAtCreation: hasEnded(listing, now),
           ...premises,

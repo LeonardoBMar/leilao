@@ -309,6 +309,8 @@ export async function importExternalLotForOwner(
           lotId: lot.id,
           version: 1,
           status: "draft",
+          createdAt: now,
+          updatedAt: now,
           marketValueCents: assumptions.marketValue,
           marketReferenceDate: assumptions.marketValue === null ? null : marketReferenceDate,
           marketReferenceSource:

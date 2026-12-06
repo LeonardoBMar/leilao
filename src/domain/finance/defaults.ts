@@ -245,13 +245,16 @@ export function defaultMaxBid(input: DefaultsInput, overrides?: UserDefaultOverr
 /** Prefixo das observações geradas automaticamente para rascunhos criados com premissas padrão (D-38). */
 export const DEFAULT_DRAFT_NOTES_PREFIX = "Premissas padrão, pessimistas";
 
+/** Tolerância para eventual diferença de relógio/RTT entre banco e app em rascunhos já gravados. */
+const DRAFT_CREATION_SKEW_MS = 2_000;
+
 /**
  * Rascunho criado com as premissas padrão e nunca editado pelo usuário (nem em valores nem nas notas).
  * Usado para alertar antes de fixar em lote diretamente pelo dashboard.
  */
 export function isUnreviewedDefaultDraft(draft: { createdAt: Date; updatedAt: Date; notes: string | null }): boolean {
   return (
-    draft.updatedAt.getTime() === draft.createdAt.getTime() &&
+    Math.abs(draft.updatedAt.getTime() - draft.createdAt.getTime()) <= DRAFT_CREATION_SKEW_MS &&
     Boolean(draft.notes?.startsWith(DEFAULT_DRAFT_NOTES_PREFIX))
   );
 }
