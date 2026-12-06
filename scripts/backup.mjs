@@ -66,7 +66,15 @@ const PREFERENCES_TABLE = { name: "user_preferences", orderBy: "owner_id" };
 const PROFILES_TABLE = { name: "user_profiles", orderBy: "user_id" };
 
 async function writeChunk(stream, chunk) {
+  if (stream.errored) throw stream.errored;
+  if (stream.destroyed || stream.closed || stream.writableEnded) {
+    throw new Error("Stream de escrita encerrado inesperadamente.");
+  }
   if (!stream.write(chunk)) {
+    if (stream.errored) throw stream.errored;
+    if (stream.destroyed || stream.closed || stream.writableEnded) {
+      throw new Error("Stream de escrita encerrado inesperadamente.");
+    }
     await new Promise((resolve, reject) => {
       const cleanup = () => {
         stream.off("drain", onDrain);
@@ -83,7 +91,7 @@ async function writeChunk(stream, chunk) {
       };
       const onClose = () => {
         cleanup();
-        reject(new Error("Stream de escrita encerrado inesperadamente."));
+        reject(stream.errored ?? new Error("Stream de escrita encerrado inesperadamente."));
       };
       stream.once("drain", onDrain);
       stream.once("error", onError);
@@ -99,21 +107,30 @@ async function writeChunk(stream, chunk) {
 async function dumpTableToNdjsonGzip(client, tablesDir, { name, orderBy }, onRow) {
   const relativeFile = `tables/${name}.ndjson.gz`;
   const filePath = path.join(tablesDir, `${name}.ndjson.gz`);
+  const cursorName = "backup_export_cursor";
+
+  // Abre o cursor antes do arquivo de saída para não vazar FD se a query falhar.
+  await client.query(`DECLARE "${cursorName}" NO SCROLL CURSOR FOR SELECT * FROM "${name}" ORDER BY ${orderBy}`);
+
   const gzip = createGzip();
   const output = createWriteStream(filePath);
   const hash = createHash("sha256");
+  let pipeError = null;
   const pipeDone = pipeline(gzip, output);
-  // Evita UnhandledRejection se o disco falhar antes do `await pipeDone`.
-  pipeDone.catch(() => {});
+  // Captura erro assíncrono do disco durante o FETCH para falhar rápido sem deadlock.
+  pipeDone.catch((error) => {
+    pipeError = error;
+  });
 
   let rowCount = 0;
-  const cursorName = "backup_export_cursor";
-  await client.query(`DECLARE "${cursorName}" NO SCROLL CURSOR FOR SELECT * FROM "${name}" ORDER BY ${orderBy}`);
   try {
     while (true) {
+      if (pipeError) throw pipeError;
       const { rows } = await client.query(`FETCH ${CURSOR_BATCH_SIZE} FROM "${cursorName}"`);
+      if (pipeError) throw pipeError;
       if (rows.length === 0) break;
       for (const row of rows) {
+        if (pipeError) throw pipeError;
         const line = `${JSON.stringify(row)}\n`;
         hash.update(line, "utf8");
         await writeChunk(gzip, line);
