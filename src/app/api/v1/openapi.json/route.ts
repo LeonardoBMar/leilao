@@ -12,6 +12,15 @@ import { API_V1_HEADERS } from "@/server/api-auth";
 export function GET(): NextResponse {
   const importRequestSchema = z.toJSONSchema(apiImportLotSchema, { io: "input" });
   const evaluateQuerySchema = z.toJSONSchema(apiEvaluateMarketQuerySchema, { io: "input" });
+  const requiredEvaluateParams = new Set(
+    Array.isArray(evaluateQuerySchema.required) ? evaluateQuerySchema.required : [],
+  );
+  const evaluateParameters = Object.entries(evaluateQuerySchema.properties ?? {}).map(([name, schema]) => ({
+    name,
+    in: "query",
+    required: requiredEvaluateParams.has(name),
+    schema,
+  }));
 
   const spec = {
     openapi: "3.1.0",
@@ -62,30 +71,7 @@ export function GET(): NextResponse {
       "/api/v1/market/evaluate": {
         get: {
           summary: "Avalia a faixa histórica de arremate de um veículo",
-          parameters: [
-            { name: "brand", in: "query", required: true, schema: { type: "string", minLength: 1, maxLength: 60 } },
-            { name: "model", in: "query", required: true, schema: { type: "string", minLength: 1, maxLength: 100 } },
-            { name: "year", in: "query", required: true, schema: { type: "integer", minimum: 1950, maximum: 2100 } },
-            {
-              name: "damageLevel",
-              in: "query",
-              required: false,
-              schema: { type: "string", enum: ["small", "medium", "large", "salvage"] },
-            },
-            {
-              name: "mileageKm",
-              in: "query",
-              required: false,
-              schema: { type: "integer", minimum: 0, maximum: 2_000_000 },
-            },
-            {
-              name: "fipeCents",
-              in: "query",
-              required: false,
-              schema: { type: "integer", minimum: 1, maximum: 500_000_000 },
-            },
-            { name: "isMotorcycle", in: "query", required: false, schema: { type: "string", enum: ["true", "false"] } },
-          ],
+          parameters: evaluateParameters,
           responses: {
             "200": { description: "Faixa histórica (P25, mediana, P75), tamanho da amostra e confiança." },
             "400": { description: "Parâmetros de consulta inválidos." },

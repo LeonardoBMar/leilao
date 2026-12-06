@@ -16,7 +16,8 @@ import {
  * e a API v1 (`POST /api/v1/lots/import`, `GET /api/v1/market/evaluate`, `GET /api/v1/openapi.json`, D-98).
  */
 
-const MAX_VEHICLE_YEAR = 2100;
+const MAX_FORM_YEAR = 2100;
+const YEAR_RANGE_DESCRIPTION = "Ano entre 1950 e o ano UTC atual + 2.";
 const isWithinCurrentYearBound = (year: number): boolean => year <= new Date().getUTCFullYear() + 2;
 
 const boundedOptionalText = (max: number) =>
@@ -59,7 +60,7 @@ export const confirmImportFormSchema = z
     brand: boundedRequiredText("Informe a marca.", 60),
     model: boundedRequiredText("Informe o modelo.", 80),
     vehicleVersion: boundedOptionalText(120),
-    manufactureYear: optionalInt(1950, MAX_VEHICLE_YEAR, "Ano de fabricação inválido.").refine(
+    manufactureYear: optionalInt(1950, MAX_FORM_YEAR, "Ano de fabricação inválido.").refine(
       (year) => year === undefined || isWithinCurrentYearBound(year),
       "Ano de fabricação inválido.",
     ),
@@ -119,16 +120,16 @@ export const apiImportLotSchema = z
       .number()
       .int()
       .min(1950)
-      .max(MAX_VEHICLE_YEAR)
       .refine(isWithinCurrentYearBound, "Ano de fabricação fora da faixa válida.")
+      .describe(YEAR_RANGE_DESCRIPTION)
       .nullable()
       .optional(),
     modelYear: z
       .number()
       .int()
       .min(1950)
-      .max(MAX_VEHICLE_YEAR)
-      .refine(isWithinCurrentYearBound, "Ano modelo fora da faixa válida."),
+      .refine(isWithinCurrentYearBound, "Ano modelo fora da faixa válida.")
+      .describe(YEAR_RANGE_DESCRIPTION),
     mileageKm: z.number().int().min(0).max(2_000_000).nullable().optional(),
     fuel: z.string().trim().max(40).nullable().optional(),
     damageLevel: z.enum(DAMAGE_LEVELS).nullable().optional(),
@@ -168,8 +169,8 @@ export const apiEvaluateMarketQuerySchema = z.object({
     .number()
     .int()
     .min(1950)
-    .max(MAX_VEHICLE_YEAR)
-    .refine(isWithinCurrentYearBound, "Ano fora da faixa válida."),
+    .refine(isWithinCurrentYearBound, "Ano fora da faixa válida.")
+    .describe(YEAR_RANGE_DESCRIPTION),
   damageLevel: z.enum(DAMAGE_LEVELS).optional(),
   mileageKm: z.coerce.number().int().min(0).max(2_000_000).optional(),
   fipeCents: z.coerce
