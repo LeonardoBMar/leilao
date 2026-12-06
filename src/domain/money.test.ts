@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { applyRate, bps, cents, MAX_CENTS, parseBRL, parsePercent, roundCents, sumCents } from "./money";
+import {
+  applyRate,
+  bps,
+  cents,
+  MAX_CENTS,
+  parseBRL,
+  parseFlexibleBRL,
+  parsePercent,
+  roundCents,
+  sumCents,
+} from "./money";
 
 describe("parsePercent", () => {
   it.each([
@@ -57,6 +67,18 @@ describe("parseBRL", () => {
 
   it("aceita o teto int4 e representa valores inteiros seguros", () => {
     expect(parseBRL("21.474.836,47")).toBe(MAX_CENTS);
+  });
+});
+
+describe("parseFlexibleBRL", () => {
+  it.each([
+    ["R$ 850.00", 85_000],
+    ["1200.5", 120_050],
+    ["62500.00", 6_250_000],
+    ["1.850,00", 185_000],
+    ["12.000", 1_200_000],
+  ])("converte %s em %i centavos sem inflar ponto decimal", (input, expected) => {
+    expect(parseFlexibleBRL(input)).toBe(expected);
   });
 });
 

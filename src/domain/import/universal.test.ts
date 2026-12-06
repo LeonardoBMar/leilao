@@ -131,4 +131,12 @@ describe("parseExternalLot", () => {
     expect(parsed.startsAtIso).toBeNull();
     expect(parsed.notes).not.toContain("nao deve vazar");
   });
+
+  it("interpreta lance e taxa administrativa com ponto decimal sem inflar 100x", () => {
+    const parsed = parseExternalLot({
+      content: "HONDA FIT EX 2020 Lance atual: R$ 42500.50 Taxa administrativa: R$ 850.75",
+    });
+    expect(parsed.currentBidCents).toBe(cents(4_250_050));
+    expect(parsed.otherFeesCents).toBe(cents(85_075));
+  });
 });

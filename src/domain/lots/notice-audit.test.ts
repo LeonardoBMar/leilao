@@ -94,4 +94,12 @@ describe("auditNoticeText", () => {
     const flood = unicodeAudit.findings.find((item) => item.id === "cond_flood");
     expect(flood?.excerpt).toContain("enchente");
   });
+
+  it("interpreta valores com ponto decimal (R$ 850.00) sem inflar 100x", () => {
+    const audit = auditNoticeText(
+      "Taxa administrativa de R$ 850.00 por lote e diária de estadia de R$ 120.50 após o prazo.",
+    );
+    expect(audit.extractedFees.adminFeesCents).toBe(cents(85_000));
+    expect(audit.extractedFees.dailyStorageCents).toBe(cents(12_050));
+  });
 });

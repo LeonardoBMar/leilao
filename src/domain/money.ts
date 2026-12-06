@@ -25,6 +25,18 @@ export function parseBRL(input: string): Cents | null {
   return Number.isSafeInteger(signed) ? cents(signed) : null;
 }
 
+/**
+ * Converte valor monetário extraído de texto externo que pode usar vírgula ("1.850,00") ou ponto decimal ("850.00").
+ * Evita inflar 100× quando um edital ou página usa ponto com 1 ou 2 casas decimais em vez de separador de milhar.
+ */
+export function parseFlexibleBRL(input: string): Cents | null {
+  const cleaned = input.replace(/R\$|\s/g, "");
+  if (/^-?\d+\.\d{1,2}$/.test(cleaned)) {
+    return parseBRL(cleaned.replace(".", ","));
+  }
+  return parseBRL(cleaned);
+}
+
 /** Arredondamento half-up para o centavo mais próximo, usado em produtos como taxa × lance. */
 export function roundCents(value: number): Cents {
   return cents(Math.sign(value) * Math.round(Math.abs(value)));

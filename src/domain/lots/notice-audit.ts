@@ -1,4 +1,4 @@
-import { type Bps, bps, type Cents, parseBRL } from "@/domain/money";
+import { type Bps, bps, type Cents, parseFlexibleBRL } from "@/domain/money";
 
 /**
  * Auditoria determinística de edital (D-97): identifica cláusulas críticas de débitos, taxas extras,
@@ -42,7 +42,7 @@ const SEVERITY_ORDER: Record<NoticeFindingSeverity, number> = {
 
 const MAX_EXCERPT_HALF = 95;
 /** Captura valor monetário em reais sem incluir vírgula/ponto de pontuação seguinte. */
-const MONEY_CAPTURE = "r\\$\\s*(\\d+(?:\\.\\d{3})*(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
+const MONEY_CAPTURE = "r\\$\\s*(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
 
 type PreparedText = {
   clean: string;
@@ -92,7 +92,7 @@ function parsePercentToBps(raw: string): Bps | null {
 
 function parseMoneyValue(raw: string): Cents | null {
   const trimmed = raw.replace(/[.,;:]+$/, "");
-  const value = parseBRL(trimmed);
+  const value = parseFlexibleBRL(trimmed);
   if (value === null || value <= 0 || value > 50_000_000) return null;
   return value;
 }
