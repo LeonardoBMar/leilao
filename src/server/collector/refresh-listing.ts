@@ -1,6 +1,6 @@
 import "server-only";
 
-import { municipalityKey } from "@/domain/listings/place";
+import { municipalityKey, stateCode } from "@/domain/listings/place";
 import { isFinalStatus } from "@/domain/listings/types";
 import { checkRefreshCooldown, formatRefreshCooldownMessage, REFRESH_COOLDOWN_MS } from "@/domain/lots/refresh";
 import { type Cents, cents } from "@/domain/money";
@@ -39,8 +39,11 @@ const USER_REFRESH_WINDOW_MS = 60_000;
 
 /** Lookup pontual de 1 município no banco (evita carregar ~5.570 linhas por clique do usuário). */
 async function singlePlaceLookup(city: string | null, state: string | null): Promise<PlaceLookup> {
-  if (!city || !state) return () => null;
-  const [nameKey = "", normalizedState = ""] = municipalityKey(city, state).split("|");
+  if (!state) return () => null;
+  const uf = stateCode(state);
+  if (!uf) return () => null;
+  if (!city && uf !== "DF") return () => null;
+  const [nameKey = "", normalizedState = ""] = municipalityKey(city ?? "", uf).split("|");
   if (!nameKey || !normalizedState) return () => null;
   const row = await db.municipality.findUnique({
     where: { nameKey_state: { nameKey, state: normalizedState } },
@@ -111,6 +114,7 @@ export async function refreshTrackedListingForOwner(
     };
   }
 
+  let listingPersisted = false;
   try {
     const http = createPoliteFetcher({
       timeoutMs: ON_DEMAND_TIMEOUT_MS,
@@ -132,6 +136,7 @@ export async function refreshTrackedListingForOwner(
           fetched.redirected ?? false,
         );
         if (marked) {
+          listingPersisted = true;
           await recordTrackedResults(now, { listingId: lot.listing.id, ownerId });
           return { ok: true, value: { currentBid: null, status: "gone", checkedAt: now, lotsUpdated: 0 } };
         }
@@ -155,6 +160,7 @@ export async function refreshTrackedListingForOwner(
       loadActiveRegions(),
     ]);
     await saveListing(lot.listing.sourceId, fetched.value, { now, place, regions });
+    listingPersisted = true;
     const scope = { listingId: lot.listing.id, ownerId };
     const lotsUpdated = await syncTrackedLots(now, scope);
     await recordTrackedResults(now, scope);
@@ -169,13 +175,15 @@ export async function refreshTrackedListingForOwner(
       },
     };
   } catch (error) {
-    // Reverte o claim do cooldown se o fetch falhou por exceção transitória antes de persistir resultado.
-    await db.listing
-      .updateMany({
-        where: { id: lot.listing.id, lastCheckedAt: now },
-        data: { lastCheckedAt: previousLastCheckedAt },
-      })
-      .catch(() => {});
+    // Reverte o claim do cooldown só se falhou antes de persistir o anúncio atualizado.
+    if (!listingPersisted) {
+      await db.listing
+        .updateMany({
+          where: { id: lot.listing.id, lastCheckedAt: now },
+          data: { lastCheckedAt: previousLastCheckedAt },
+        })
+        .catch(() => {});
+    }
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, error: { code: "fetch_failed", detail } };
   }
