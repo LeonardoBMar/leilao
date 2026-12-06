@@ -33,8 +33,19 @@ const CATALOG_ORDER = ["sources", "fipe_matches", "listings", "listing_observati
  * Alertas e dispensas dependem de anúncios (e alertas, de monitores): entram por último.
  */
 const WATCH_ORDER = ["watches", "alerts", "listing_dismissals", "user_preferences", "user_profiles"];
-/** Tabelas pré-populadas por migrations (ex.: fonte `leilo`, perfis iniciais): restauradas com ON CONFLICT DO NOTHING. */
+/** Tabelas pré-populadas por migrations (ex.: fonte `leilo`, perfis iniciais): aceitam mesclagem no destino. */
 const MERGE_ON_RESTORE = new Set(["sources", "user_profiles"]);
+
+function conflictClauseFor(table, columns) {
+  if (table === "sources") return " on conflict do nothing";
+  if (table === "user_profiles") {
+    const updatable = columns.filter((column) => column !== "user_id");
+    if (updatable.length === 0) return " on conflict do nothing";
+    const assignments = updatable.map((column) => `"${column}" = excluded."${column}"`).join(", ");
+    return ` on conflict ("user_id") do update set ${assignments}`;
+  }
+  return "";
+}
 const MAX_INSERT_BATCH = 250;
 const MAX_QUERY_PARAMS = 60_000;
 
@@ -121,7 +132,7 @@ async function insertRows(client, table, rows) {
   if (columns.length === 0) return;
 
   const columnList = columns.map((column) => `"${column}"`).join(", ");
-  const conflictClause = MERGE_ON_RESTORE.has(table) ? " on conflict do nothing" : "";
+  const conflictClause = conflictClauseFor(table, columns);
   const batchSize = Math.max(1, Math.min(MAX_INSERT_BATCH, Math.floor(MAX_QUERY_PARAMS / columns.length)));
 
   for (let start = 0; start < rows.length; start += batchSize) {
