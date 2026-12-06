@@ -45,12 +45,17 @@ function createPinnedLookup(address: string, family: 4 | 6): LookupFunction {
   };
 }
 
-function createDecodedStream(res: http.IncomingMessage): Readable {
+function createDecodedStream(res: http.IncomingMessage, maxBytes: number): Readable {
   const encoding = headerString(res.headers, "content-encoding").trim().toLowerCase();
-  if (encoding === "gzip" || encoding === "x-gzip") return res.pipe(createGunzip());
-  if (encoding === "deflate") return res.pipe(createInflate());
-  if (encoding === "br") return res.pipe(createBrotliDecompress());
+  const options = { maxOutputLength: maxBytes };
+  if (encoding === "gzip" || encoding === "x-gzip") return res.pipe(createGunzip(options));
+  if (encoding === "deflate") return res.pipe(createInflate(options));
+  if (encoding === "br") return res.pipe(createBrotliDecompress(options));
   return res;
+}
+
+function isBufferTooLargeError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE";
 }
 
 /**
@@ -68,9 +73,12 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
 
   return new Promise((resolve) => {
     let settled = false;
+    let cleanupActive: (() => void) | null = null;
     const finish = (outcome: PinnedRequestResult) => {
       if (settled) return;
       settled = true;
+      cleanupActive?.();
+      cleanupActive = null;
       resolve(outcome);
     };
 
@@ -133,19 +141,23 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
         return;
       }
 
-      const stream = createDecodedStream(res);
+      const stream = createDecodedStream(res, maxBytes);
       const chunks: Buffer[] = [];
       let received = 0;
 
-      const failStream = (kind: "too_large" | "network_error", error: unknown) => {
+      const onAbort = () => failStream("network_error", signal.reason ?? new Error("Aborted"));
+
+      cleanupActive = () => {
         signal.removeEventListener("abort", onAbort);
         if (stream !== res) stream.destroy();
         res.destroy();
         req.destroy();
+      };
+
+      const failStream = (kind: "too_large" | "network_error", error: unknown) => {
         finish({ ok: false, kind, status: kind === "too_large" ? status : null, error });
       };
 
-      const onAbort = () => failStream("network_error", signal.reason ?? new Error("Aborted"));
       signal.addEventListener("abort", onAbort, { once: true });
 
       // `.pipe()` não propaga `'error'` de `res` para o stream descompressor: trata ambos explicitamente.
@@ -163,13 +175,16 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
         chunks.push(chunk);
       });
 
-      stream.on("error", (error) => failStream("network_error", error));
+      stream.on("error", (error) => {
+        failStream(isBufferTooLargeError(error) ? "too_large" : "network_error", error);
+      });
       stream.on("close", () => {
         if (!settled) failStream("network_error", new Error("Stream closed before end"));
       });
 
       stream.on("end", () => {
         signal.removeEventListener("abort", onAbort);
+        cleanupActive = null;
         finish({ ok: true, status, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") });
       });
     });
