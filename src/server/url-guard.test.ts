@@ -86,13 +86,14 @@ describe("resolvePublicUrl", () => {
     expect(blocked).toEqual({ ok: false, error: "blocked_host" });
   });
 
-  it("retorna o IP público validado para fixação no socket", async () => {
-    const resolved = await resolvePublicUrl("https://leilao.example/lote/1", async () => [
+  it("retorna o IP público validado e hostname sem trailing dot para fixação no socket", async () => {
+    const resolved = await resolvePublicUrl("https://leilao.example./lote/1", async () => [
       { address: "2001:4860:4860::8888", family: 6 },
       { address: "93.184.216.34", family: 4 },
     ]);
     expect(resolved.ok).toBe(true);
     if (resolved.ok) {
+      expect(resolved.value.hostname).toBe("leilao.example");
       expect(resolved.value.address).toBe("93.184.216.34");
       expect(resolved.value.family).toBe(4);
     }

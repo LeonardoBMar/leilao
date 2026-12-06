@@ -20,6 +20,8 @@ export type ResolvedAddress = {
 
 export type ResolvedPublicUrl = {
   url: URL;
+  /** Hostname normalizado sem colchetes IPv6 e sem ponto final (seguro para TLS SNI RFC 6066). */
+  hostname: string;
   address: string;
   family: 4 | 6;
 };
@@ -210,10 +212,33 @@ async function defaultLookup(host: string): Promise<readonly ResolvedAddress[]> 
   return entries.map((entry) => ({ address: entry.address, family: entry.family === 6 ? 6 : 4 }));
 }
 
+async function lookupWithTimeout(
+  host: string,
+  lookupImpl: DnsLookupFn,
+  timeoutMs?: number,
+): Promise<readonly ResolvedAddress[]> {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
+    return lookupImpl(host);
+  }
+  const boundedMs = Math.max(1, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookupImpl(host),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("DNS timeout")), boundedMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /** Valida sintaxe da URL, resolve DNS e garante que todos os IPs retornados são públicos. */
 export async function resolvePublicUrl(
   rawUrl: string,
   lookupImpl: DnsLookupFn = defaultLookup,
+  timeoutMs?: number,
 ): Promise<Result<ResolvedPublicUrl, UrlGuardError>> {
   const parsed = validatePublicUrlSyntax(rawUrl);
   if (!parsed.ok) return parsed;
@@ -225,12 +250,12 @@ export async function resolvePublicUrl(
     .toLowerCase();
   const ipVersion = isIP(host);
   if (ipVersion === 4 || ipVersion === 6) {
-    return ok({ url, address: host, family: ipVersion });
+    return ok({ url, hostname: host, address: host, family: ipVersion });
   }
 
   let addresses: readonly ResolvedAddress[];
   try {
-    addresses = await lookupImpl(host);
+    addresses = await lookupWithTimeout(host, lookupImpl, timeoutMs);
   } catch {
     return err("network_error");
   }
@@ -242,5 +267,5 @@ export async function resolvePublicUrl(
   const chosen = addresses.find((entry) => entry.family === 4) ?? addresses[0];
   if (!chosen) return err("network_error");
 
-  return ok({ url, address: chosen.address, family: chosen.family });
+  return ok({ url, hostname: host, address: chosen.address, family: chosen.family });
 }

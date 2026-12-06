@@ -1,20 +1,15 @@
 import "server-only";
 
-import http from "node:http";
-import https from "node:https";
-import { isIP, type LookupFunction } from "node:net";
-import type { Readable } from "node:stream";
-import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-
 import { err, ok, type Result } from "@/lib/result";
 
-import { isPrivateIp, type ResolvedPublicUrl, resolvePublicUrl } from "./url-guard";
+import { headerString, pinnedRequest } from "./pinned-http";
+import { isPrivateIp, resolvePublicUrl } from "./url-guard";
 
 /**
  * Busca HTTP segura contra SSRF para o Importador Universal de Lotes (D-98).
- * Usa a guarda única (`url-guard.ts`) e fixa o IP resolvido no socket TCP (elimina TOCTOU/DNS Rebinding),
- * restringe portas a 80/443, valida redirecionamentos, valida Content-Type HTML/texto, impõe timeout total
- * de 8 s (incluindo leitura/descompressão) e teto de 2 MB descomprimidos.
+ * Usa a guarda única (`url-guard.ts`) + `pinnedRequest` (`agent: false`, IP fixado no socket TCP,
+ * sem TOCTOU/DNS Rebinding), restringe portas a 80/443, valida redirecionamentos, valida Content-Type
+ * HTML/texto, impõe orçamento total único de 8 s (incluindo DNS e saltos) e teto de 2 MB descomprimidos.
  */
 
 export { isPrivateIp };
@@ -33,186 +28,56 @@ export async function validateTargetUrl(rawUrl: string): Promise<Result<URL, Saf
   return resolved.ok ? ok(resolved.value.url) : resolved;
 }
 
-type PinnedResponse = {
-  status: number;
-  headers: http.IncomingHttpHeaders;
-  body: string;
-};
-
-/** Cria função `lookup` travada no IP já validado, impedindo uma segunda resolução DNS (DNS Rebinding). */
-function createPinnedLookup(address: string, family: 4 | 6): LookupFunction {
-  return (_hostname, options, callback) => {
-    if (typeof options === "object" && options !== null && "all" in options && options.all) {
-      callback(null, [{ address, family }]);
-      return;
-    }
-    callback(null, address, family);
-  };
+function isAllowedContentType(contentType: string): boolean {
+  if (!contentType) return true;
+  return (
+    contentType.includes("text/html") ||
+    contentType.includes("text/plain") ||
+    contentType.includes("application/xhtml+xml")
+  );
 }
 
-function headerString(headers: http.IncomingHttpHeaders, name: string): string {
-  const value = headers[name];
-  if (Array.isArray(value)) return value.join(", ");
-  return value ?? "";
-}
-
-function createDecodedStream(res: http.IncomingMessage): Readable {
-  const encoding = headerString(res.headers, "content-encoding").trim().toLowerCase();
-  if (encoding === "gzip" || encoding === "x-gzip") return res.pipe(createGunzip());
-  if (encoding === "deflate") return res.pipe(createInflate());
-  if (encoding === "br") return res.pipe(createBrotliDecompress());
-  return res;
-}
-
-function requestPinned(
-  target: ResolvedPublicUrl,
-  signal: AbortSignal,
-): Promise<Result<PinnedResponse, SafeFetchError>> {
-  const { url, address, family } = target;
-  const isHttps = url.protocol === "https:";
-  const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
-  const pinnedLookup = createPinnedLookup(address, family);
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (outcome: Result<PinnedResponse, SafeFetchError>) => {
-      if (settled) return;
-      settled = true;
-      resolve(outcome);
-    };
-
-    const headers: http.OutgoingHttpHeaders = {
-      Host: url.host,
-      "User-Agent": USER_AGENT,
-      Accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
-      "Accept-Language": "pt-BR,pt;q=0.9",
-      "Accept-Encoding": "gzip, deflate, br",
-    };
-
-    const req = isHttps
-      ? https.request({
-          hostname,
-          port,
-          path: `${url.pathname}${url.search}`,
-          method: "GET",
-          headers,
-          lookup: pinnedLookup,
-          // RFC 6066 proíbe IP literal em TLS SNI.
-          ...(isIP(hostname) === 0 ? { servername: hostname } : {}),
-          signal,
-        })
-      : http.request({
-          hostname,
-          port,
-          path: `${url.pathname}${url.search}`,
-          method: "GET",
-          headers,
-          lookup: pinnedLookup,
-          signal,
-        });
-
-    req.on("error", () => finish(err("network_error")));
-
-    req.on("response", (res) => {
-      const status = res.statusCode ?? 0;
-
-      if (status >= 300 && status < 400) {
-        res.destroy();
-        finish(ok({ status, headers: res.headers, body: "" }));
-        return;
-      }
-
-      if (status === 403 || status === 429 || status === 503) {
-        res.destroy();
-        finish(err("blocked_by_site"));
-        return;
-      }
-      if (status < 200 || status >= 300) {
-        res.destroy();
-        finish(err("network_error"));
-        return;
-      }
-
-      const contentType = headerString(res.headers, "content-type").toLowerCase();
-      if (
-        contentType &&
-        !contentType.includes("text/html") &&
-        !contentType.includes("text/plain") &&
-        !contentType.includes("application/xhtml+xml")
-      ) {
-        res.destroy();
-        finish(err("blocked_by_site"));
-        return;
-      }
-
-      const contentLength = Number(headerString(res.headers, "content-length") || "0");
-      if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-        res.destroy();
-        finish(err("too_large"));
-        return;
-      }
-
-      const stream = createDecodedStream(res);
-      const chunks: Buffer[] = [];
-      let received = 0;
-
-      const failStream = (errorCode: SafeFetchError) => {
-        signal.removeEventListener("abort", onAbort);
-        if (stream !== res) stream.destroy();
-        res.destroy();
-        req.destroy();
-        finish(err(errorCode));
-      };
-
-      const onAbort = () => failStream("network_error");
-      signal.addEventListener("abort", onAbort, { once: true });
-
-      // `.pipe()` não propaga `'error'` de `res` para o stream descompressor: trata ambos explicitamente.
-      if (stream !== res) {
-        res.on("error", () => failStream("network_error"));
-      }
-
-      stream.on("data", (chunk: Buffer) => {
-        if (settled) return;
-        received += chunk.byteLength;
-        if (received > MAX_BODY_BYTES) {
-          failStream("too_large");
-          return;
-        }
-        chunks.push(chunk);
-      });
-
-      stream.on("error", () => failStream("network_error"));
-
-      stream.on("end", () => {
-        signal.removeEventListener("abort", onAbort);
-        finish(ok({ status, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
-      });
-    });
-
-    req.end();
-  });
-}
-
-/** Baixa o HTML de uma página pública de lote com proteção contra SSRF, IP pinning, timeout total e teto de tamanho. */
+/** Baixa o HTML de uma página pública de lote com proteção contra SSRF, IP pinning, orçamento total e teto de tamanho. */
 export async function fetchExternalLotHtml(
   rawUrl: string,
 ): Promise<Result<{ url: string; html: string }, SafeFetchError>> {
   let currentUrl = rawUrl.trim();
+  const deadline = Date.now() + FETCH_TIMEOUT_MS;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const resolved = await resolvePublicUrl(currentUrl);
+    const dnsRemainingMs = deadline - Date.now();
+    if (dnsRemainingMs <= 0) return err("network_error");
+
+    const resolved = await resolvePublicUrl(currentUrl, undefined, dnsRemainingMs);
     if (!resolved.ok) return resolved;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    try {
-      const response = await requestPinned(resolved.value, controller.signal);
-      if (!response.ok) return response;
+    const reqRemainingMs = deadline - Date.now();
+    if (reqRemainingMs <= 0) return err("network_error");
 
-      if (response.value.status >= 300 && response.value.status < 400) {
-        const location = headerString(response.value.headers, "location");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), reqRemainingMs);
+    try {
+      const response = await pinnedRequest(resolved.value, {
+        method: "GET",
+        signal: controller.signal,
+        maxBytes: MAX_BODY_BYTES,
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
+          "Accept-Language": "pt-BR,pt;q=0.9",
+        },
+        beforeBody: (status, headers) => {
+          if (status < 200 || status >= 300) return "skip";
+          const contentType = headerString(headers, "content-type").toLowerCase();
+          return isAllowedContentType(contentType) ? "read" : "skip";
+        },
+      });
+
+      if (!response.ok) return err(response.kind);
+
+      const { status, headers, body } = response;
+      if (status >= 300 && status < 400) {
+        const location = headerString(headers, "location");
         if (!location || hop === MAX_REDIRECTS) return err("blocked_by_site");
         try {
           currentUrl = new URL(location, resolved.value.url).toString();
@@ -222,15 +87,26 @@ export async function fetchExternalLotHtml(
         continue;
       }
 
-      const html = response.value.body;
+      if (status === 403 || status === 429 || status === 503) {
+        return err("blocked_by_site");
+      }
+      if (status < 200 || status >= 300) {
+        return err("network_error");
+      }
+
+      const contentType = headerString(headers, "content-type").toLowerCase();
+      if (!isAllowedContentType(contentType)) {
+        return err("blocked_by_site");
+      }
+
       if (
-        html.length < 12_000 &&
-        /cf-browser-verification|challenge-platform|just a moment|attention required! \| cloudflare/i.test(html)
+        body.length < 12_000 &&
+        /cf-browser-verification|challenge-platform|just a moment|attention required! \| cloudflare/i.test(body)
       ) {
         return err("blocked_by_site");
       }
 
-      return ok({ url: resolved.value.url.toString(), html });
+      return ok({ url: resolved.value.url.toString(), html: body });
     } finally {
       clearTimeout(timer);
     }
