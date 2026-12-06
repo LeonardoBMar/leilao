@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { apiEvaluateMarketQuerySchema, apiImportLotSchema, confirmImportFormSchema } from "./import-schemas";
 
@@ -77,5 +78,16 @@ describe("apiEvaluateMarketQuerySchema", () => {
     expect(apiEvaluateMarketQuerySchema.safeParse({ brand: "TOYOTA", model: "COROLLA", year: "1800" }).success).toBe(
       false,
     );
+    const futureYear = new Date().getUTCFullYear() + 3;
+    expect(
+      apiEvaluateMarketQuerySchema.safeParse({ brand: "TOYOTA", model: "COROLLA", year: String(futureYear) }).success,
+    ).toBe(false);
+  });
+
+  it("gera JSON Schema OpenAPI sem erro para apiImportLotSchema e apiEvaluateMarketQuerySchema", () => {
+    const importSchema = z.toJSONSchema(apiImportLotSchema, { io: "input" });
+    const evalSchema = z.toJSONSchema(apiEvaluateMarketQuerySchema, { io: "input" });
+    expect(importSchema.type).toBe("object");
+    expect(evalSchema.type).toBe("object");
   });
 });
