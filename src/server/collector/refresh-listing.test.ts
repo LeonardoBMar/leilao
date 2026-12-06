@@ -147,4 +147,28 @@ describe("refreshTrackedListingForOwner", () => {
     });
     expect(recordTrackedResultsMock).toHaveBeenCalledWith(NOW, { listingId: "lst-1", ownerId: "owner-5" });
   });
+
+  it("reverte lastCheckedAt quando adapter.fetchListing lança exceção", async () => {
+    findFirstMock.mockResolvedValue({
+      id: "lot-1",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "open",
+        lastCheckedAt: OLD_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    updateManyMock.mockResolvedValue({ count: 1 });
+    fetchListingMock.mockRejectedValue(new Error("ECONNRESET"));
+
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-6", NOW);
+    expect(outcome).toEqual({ ok: false, error: { code: "fetch_failed", detail: "ECONNRESET" } });
+    expect(updateManyMock).toHaveBeenLastCalledWith({
+      where: { id: "lst-1", lastCheckedAt: NOW },
+      data: { lastCheckedAt: OLD_CHECK },
+    });
+  });
 });

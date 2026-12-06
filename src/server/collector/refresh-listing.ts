@@ -95,6 +95,7 @@ export async function refreshTrackedListingForOwner(
   if (!adapter) return { ok: false, error: { code: "source_unavailable" } };
 
   // Claim atômico do cooldown antes do fetch HTTP: impede que cliques paralelos batam juntos na fonte.
+  const previousLastCheckedAt = lot.listing.lastCheckedAt;
   const cutoff = new Date(now.getTime() - REFRESH_COOLDOWN_MS);
   const claimed = await db.listing.updateMany({
     where: { id: lot.listing.id, lastCheckedAt: { lte: cutoff } },
@@ -168,6 +169,13 @@ export async function refreshTrackedListingForOwner(
       },
     };
   } catch (error) {
+    // Reverte o claim do cooldown se o fetch falhou por exceção transitória antes de persistir resultado.
+    await db.listing
+      .updateMany({
+        where: { id: lot.listing.id, lastCheckedAt: now },
+        data: { lastCheckedAt: previousLastCheckedAt },
+      })
+      .catch(() => {});
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, error: { code: "fetch_failed", detail } };
   }
