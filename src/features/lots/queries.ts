@@ -173,30 +173,53 @@ function lotWhere(ownerId: string, filters: LotFilters, auctionId?: string, now 
   };
 }
 
+const positionProjectionSelect = {
+  id: true,
+  currentBidCents: true,
+  analyses: {
+    where: { status: "fixed" },
+    orderBy: { version: "desc" },
+    take: 1,
+    select: { isViable: true, maxBidCents: true, fixedAt: true },
+  },
+} satisfies Prisma.LotSelect;
+
+type PositionProjectionRow = Prisma.LotGetPayload<{ select: typeof positionProjectionSelect }>;
+
+function limitOfProjection(row: PositionProjectionRow) {
+  const latestFixed = row.analyses[0];
+  return latestFixed?.isViable != null && latestFixed.fixedAt
+    ? toFixedLimit({
+        isViable: latestFixed.isViable,
+        maxBid: latestFixed.maxBidCents === null ? null : cents(latestFixed.maxBidCents),
+      })
+    : null;
+}
+
 /** Lance × limite do lote: a mesma comparação da tela (`compareToFixedLimit`). */
-const positionOf = (item: LotListItem) => compareToFixedLimit(toFixedLimit(item.limit), item.currentBid);
+function positionOfProjection(row: PositionProjectionRow) {
+  return compareToFixedLimit(limitOfProjection(row), row.currentBidCents === null ? null : cents(row.currentBidCents));
+}
 
 /** Maior folga primeiro; sem folga calculável (sem limite viável ou sem lance) por último. */
-function byRoom(a: LotListItem, b: LotListItem): number {
-  const roomA = roomToFixedLimit(toFixedLimit(a.limit), a.currentBid);
-  const roomB = roomToFixedLimit(toFixedLimit(b.limit), b.currentBid);
+function byRoomProjection(a: PositionProjectionRow, b: PositionProjectionRow): number {
+  const roomA = roomToFixedLimit(limitOfProjection(a), a.currentBidCents === null ? null : cents(a.currentBidCents));
+  const roomB = roomToFixedLimit(limitOfProjection(b), b.currentBidCents === null ? null : cents(b.currentBidCents));
   if (roomA === null || roomB === null) return roomA === roomB ? 0 : roomA === null ? 1 : -1;
   return roomB - roomA;
 }
 
 /**
  * Ids dos lotes na posição pedida (lance × limite). Usado em `listLotsByAuction`, que pagina por leilão no banco.
+ * Projeta apenas `id`, `currentBidCents` e última análise fixada para evitar over-fetching de relações completas.
  */
 async function positionWhere(ownerId: string, filters: LotFilters): Promise<Prisma.LotWhereInput> {
   if (!filters.position) return {};
-  const rows = await db.lot.findMany({ where: lotWhere(ownerId, filters), select: listSelect });
+  const rows = await db.lot.findMany({ where: lotWhere(ownerId, filters), select: positionProjectionSelect });
   const wanted = LOT_POSITION_COMPARISONS[filters.position];
   return {
     id: {
-      in: rows
-        .map(toListItem)
-        .filter((item) => positionOf(item) === wanted)
-        .map((item) => item.id),
+      in: rows.filter((row) => positionOfProjection(row) === wanted).map((row) => row.id),
     },
   };
 }
@@ -219,21 +242,29 @@ export async function listLots(filters: LotFilters, scope: { auctionId?: string 
               { id: "asc" },
             ];
 
-  // Posição e folga dependem da análise fixada mais recente: busca os lotes uma única vez e filtra/ordena aqui.
+  // Posição e folga dependem da análise fixada mais recente: projeta só lance+limite e hidrata apenas a página atual.
   if (filters.position || filters.sort === "folga") {
-    const rows = await db.lot.findMany({ where, orderBy, select: listSelect });
-    let items = rows.map(toListItem);
+    let projected = await db.lot.findMany({ where, orderBy, select: positionProjectionSelect });
     if (filters.position) {
       const wanted = LOT_POSITION_COMPARISONS[filters.position];
-      items = items.filter((item) => positionOf(item) === wanted);
+      projected = projected.filter((row) => positionOfProjection(row) === wanted);
     }
-    if (filters.sort === "folga") items = items.sort(byRoom);
-    return {
-      items: items.slice(start, start + LOTS_PAGE_SIZE),
-      total: items.length,
-      page: filters.page,
-      pageSize: LOTS_PAGE_SIZE,
-    };
+    if (filters.sort === "folga") projected = projected.toSorted(byRoomProjection);
+    const total = projected.length;
+    const pageIds = projected.slice(start, start + LOTS_PAGE_SIZE).map((row) => row.id);
+    if (pageIds.length === 0) {
+      return { items: [], total, page: filters.page, pageSize: LOTS_PAGE_SIZE };
+    }
+    const hydrated = await db.lot.findMany({
+      where: { ownerId: user.id, id: { in: pageIds } },
+      select: listSelect,
+    });
+    const byId = new Map(hydrated.map((row) => [row.id, toListItem(row)]));
+    const items = pageIds.flatMap((id) => {
+      const item = byId.get(id);
+      return item ? [item] : [];
+    });
+    return { items, total, page: filters.page, pageSize: LOTS_PAGE_SIZE };
   }
 
   const [rows, total] = await Promise.all([
