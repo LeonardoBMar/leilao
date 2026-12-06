@@ -18,6 +18,7 @@ import { getLotResultContext } from "@/features/results/queries";
 import {
   formatBps,
   formatBRL,
+  formatCalendarDate,
   formatCompactBRL,
   formatDate,
   formatDateTime,
@@ -373,7 +374,7 @@ async function LotDossierContent({ params }: Pick<PageProps<"/lotes/[id]/dossie"
                   <tbody>
                     {postAuction.expenses.map((expense) => (
                       <tr key={expense.id} className="dossier-card border-b border-border/60">
-                        <td className="py-1 pr-3 tabular-nums">{formatDate(expense.incurredAt)}</td>
+                        <td className="py-1 pr-3 tabular-nums">{formatCalendarDate(expense.incurredAt)}</td>
                         <td className="py-1 pr-3">{EXPENSE_CATEGORY_LABELS[expense.category]}</td>
                         <td className="py-1 pr-3">{expense.description}</td>
                         <td className="py-1 text-right tabular-nums">{formatBRL(expense.amount)}</td>
