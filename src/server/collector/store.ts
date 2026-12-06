@@ -5,7 +5,7 @@ import { listingSearchText } from "@/domain/listings/criteria";
 import { marketValueOnSave, MIN_PLAUSIBLE_MARKET_VALUE_CENTS } from "@/domain/listings/fipe-match";
 import { type Coordinates, distanceKm } from "@/domain/listings/geo";
 import { inferOrigin } from "@/domain/listings/origin";
-import { municipalityKey } from "@/domain/listings/place";
+import { municipalityKey, resolveMunicipalityLookup } from "@/domain/listings/place";
 import { DEFAULT_REGION, type RegionConfig, resolveRegion } from "@/domain/listings/region";
 import { nextCheckAt, retryAfterFailure, TRACKED_REFRESH_MS } from "@/domain/listings/schedule";
 import type { ListingInput } from "@/domain/listings/types";
@@ -33,8 +33,9 @@ export async function loadPlaceLookup(): Promise<PlaceLookup> {
   });
   const byKey = new Map(rows.map((row) => [municipalityKey(row.nameKey, row.state), row]));
   return (city, state) => {
-    if (!city || !state) return null;
-    const row = byKey.get(municipalityKey(city, state));
+    const target = resolveMunicipalityLookup(city, state);
+    if (!target) return null;
+    const row = byKey.get(target.key);
     return row ? { ibgeCode: row.ibgeCode, latitude: row.latitude, longitude: row.longitude } : null;
   };
 }

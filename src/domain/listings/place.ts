@@ -70,3 +70,20 @@ export function stateCode(value: string): string | null {
   if (Object.values(STATE_BY_NAME).includes(normalized)) return normalized;
   return STATE_BY_NAME[normalized] ?? null;
 }
+
+/**
+ * Resolve a chave canônica de município IBGE (`BRASILIA|DF`, `SAO CARLOS|SP`) a partir de cidade e UF/nome de estado.
+ * Aceita `city` ausente no Distrito Federal (município único) e rejeita UF desconhecida ou cidade vazia nos demais estados.
+ */
+export function resolveMunicipalityLookup(
+  city: string | null,
+  state: string | null,
+): { key: string; nameKey: string; state: string } | null {
+  if (!state) return null;
+  const uf = stateCode(state);
+  if (!uf) return null;
+  if (!city && uf !== "DF") return null;
+  const nameKey = uf === "DF" ? "BRASILIA" : normalizePlaceName(city ?? "");
+  if (!nameKey) return null;
+  return { key: `${nameKey}|${uf}`, nameKey, state: uf };
+}

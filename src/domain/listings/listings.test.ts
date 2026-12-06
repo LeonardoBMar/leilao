@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { distanceKm } from "./geo";
-import { municipalityKey, normalizePlaceName, splitBrandModel, stateCode } from "./place";
+import { municipalityKey, normalizePlaceName, resolveMunicipalityLookup, splitBrandModel, stateCode } from "./place";
 import { DEFAULT_REGION, resolveRegion } from "./region";
 import {
   AFTER_END_DELAY_MS,
@@ -37,6 +37,24 @@ describe("normalizePlaceName", () => {
     ["Embu-Guaçu", "EMBU GUACU"],
   ])("%s → %s", (input, expected) => {
     expect(normalizePlaceName(input)).toBe(expected);
+  });
+});
+
+describe("resolveMunicipalityLookup", () => {
+  it("normaliza UF/nome por extenso e resolve Distrito Federal mesmo sem cidade", () => {
+    expect(resolveMunicipalityLookup(null, "DF")).toEqual({ key: "BRASILIA|DF", nameKey: "BRASILIA", state: "DF" });
+    expect(resolveMunicipalityLookup("", "Distrito Federal")).toEqual({
+      key: "BRASILIA|DF",
+      nameKey: "BRASILIA",
+      state: "DF",
+    });
+    expect(resolveMunicipalityLookup("São Carlos", "São Paulo")).toEqual({
+      key: "SAO CARLOS|SP",
+      nameKey: "SAO CARLOS",
+      state: "SP",
+    });
+    expect(resolveMunicipalityLookup(null, "SP")).toBeNull();
+    expect(resolveMunicipalityLookup("São Carlos", "XX")).toBeNull();
   });
 });
 

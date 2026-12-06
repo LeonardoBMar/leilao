@@ -1,6 +1,6 @@
 import "server-only";
 
-import { municipalityKey, stateCode } from "@/domain/listings/place";
+import { resolveMunicipalityLookup } from "@/domain/listings/place";
 import { isFinalStatus } from "@/domain/listings/types";
 import { checkRefreshCooldown, formatRefreshCooldownMessage, REFRESH_COOLDOWN_MS } from "@/domain/lots/refresh";
 import { type Cents, cents } from "@/domain/money";
@@ -39,14 +39,10 @@ const USER_REFRESH_WINDOW_MS = 60_000;
 
 /** Lookup pontual de 1 município no banco (evita carregar ~5.570 linhas por clique do usuário). */
 async function singlePlaceLookup(city: string | null, state: string | null): Promise<PlaceLookup> {
-  if (!state) return () => null;
-  const uf = stateCode(state);
-  if (!uf) return () => null;
-  if (!city && uf !== "DF") return () => null;
-  const [nameKey = "", normalizedState = ""] = municipalityKey(city ?? "", uf).split("|");
-  if (!nameKey || !normalizedState) return () => null;
+  const target = resolveMunicipalityLookup(city, state);
+  if (!target) return () => null;
   const row = await db.municipality.findUnique({
-    where: { nameKey_state: { nameKey, state: normalizedState } },
+    where: { nameKey_state: { nameKey: target.nameKey, state: target.state } },
     select: { ibgeCode: true, latitude: true, longitude: true },
   });
   return () => (row ? { ibgeCode: row.ibgeCode, latitude: row.latitude, longitude: row.longitude } : null);
