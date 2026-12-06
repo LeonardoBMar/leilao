@@ -46,6 +46,7 @@ export async function proxy(request: NextRequest) {
     devAuthUserId(process.env, request.headers.get("host"), {
       forwardedHost: request.headers.get("x-forwarded-host"),
       forwardedFor: request.headers.get("x-forwarded-for"),
+      realIp: request.headers.get("x-real-ip"),
       forwarded: request.headers.get("forwarded"),
     }) !== null;
   // Rotas de API que usam sessão (ex.: /api/v1/municipalities, D-94) respondem JSON mantendo cookies renovados.

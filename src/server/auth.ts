@@ -23,6 +23,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const devUserId = devAuthUserId(process.env, requestHeaders.get("host"), {
     forwardedHost: requestHeaders.get("x-forwarded-host"),
     forwardedFor: requestHeaders.get("x-forwarded-for"),
+    realIp: requestHeaders.get("x-real-ip"),
     forwarded: requestHeaders.get("forwarded"),
   });
   if (devUserId) return { id: devUserId, email: null, devBypass: true };

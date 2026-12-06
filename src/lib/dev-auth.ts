@@ -23,6 +23,7 @@ const userIdSchema = z.uuid();
 export type DevAuthProxyHeaders = {
   forwardedHost?: string | null;
   forwardedFor?: string | null;
+  realIp?: string | null;
   forwarded?: string | null;
 };
 
@@ -42,6 +43,7 @@ export function devAuthUserId(env: DevAuthEnv, host: string | null, proxyHeaders
     if (proxyHeaders.forwarded && proxyHeaders.forwarded.trim() !== "") return null;
     if (!allLoopbackValues(proxyHeaders.forwardedHost)) return null;
     if (!allLoopbackValues(proxyHeaders.forwardedFor)) return null;
+    if (!allLoopbackValues(proxyHeaders.realIp)) return null;
   }
   const parsed = userIdSchema.safeParse(env.DEV_AUTH_USER_ID);
   return parsed.success ? parsed.data : null;
@@ -59,5 +61,7 @@ function hostnameOf(host: string): string {
   }
   // IPv6 literal sem colchetes (ex.: "::1" ou "::ffff:127.0.0.1" em X-Forwarded-For): preserva intacto.
   if (value.indexOf(":") !== value.lastIndexOf(":")) return value;
-  return value.split(":")[0] ?? value;
+  const colon = value.indexOf(":");
+  if (colon >= 0) return /^:\d+$/.test(value.slice(colon)) ? value.slice(0, colon) : "";
+  return value;
 }
