@@ -69,7 +69,9 @@ describe("validatePublicUrlSyntax", () => {
     expect(validatePublicUrlSyntax("http://8.8.8.8:6379/")).toEqual({ ok: false, error: "blocked_host" });
     expect(validatePublicUrlSyntax("https://example.com:5432/")).toEqual({ ok: false, error: "blocked_host" });
     expect(validatePublicUrlSyntax("http://localhost/lotes")).toEqual({ ok: false, error: "blocked_host" });
+    expect(validatePublicUrlSyntax("http://localhost./lotes")).toEqual({ ok: false, error: "blocked_host" });
     expect(validatePublicUrlSyntax("https://db.internal/lot")).toEqual({ ok: false, error: "blocked_host" });
+    expect(validatePublicUrlSyntax("https://db.internal./lot")).toEqual({ ok: false, error: "blocked_host" });
     expect(validatePublicUrlSyntax("https://example.com:443/lot/1").ok).toBe(true);
     expect(validatePublicUrlSyntax("http://example.com:80/lot/1").ok).toBe(true);
   });

@@ -2,7 +2,7 @@ import "server-only";
 
 import http from "node:http";
 import https from "node:https";
-import type { LookupFunction } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 import type { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
@@ -98,7 +98,8 @@ function requestPinned(
           method: "GET",
           headers,
           lookup: pinnedLookup,
-          servername: hostname,
+          // RFC 6066 proíbe IP literal em TLS SNI.
+          ...(isIP(hostname) === 0 ? { servername: hostname } : {}),
           signal,
         })
       : http.request({
@@ -156,30 +157,33 @@ function requestPinned(
       const chunks: Buffer[] = [];
       let received = 0;
 
-      const onAbort = () => {
-        stream.destroy();
+      const failStream = (errorCode: SafeFetchError) => {
+        signal.removeEventListener("abort", onAbort);
+        if (stream !== res) stream.destroy();
         res.destroy();
-        finish(err("network_error"));
+        req.destroy();
+        finish(err(errorCode));
       };
+
+      const onAbort = () => failStream("network_error");
       signal.addEventListener("abort", onAbort, { once: true });
 
+      // `.pipe()` não propaga `'error'` de `res` para o stream descompressor: trata ambos explicitamente.
+      if (stream !== res) {
+        res.on("error", () => failStream("network_error"));
+      }
+
       stream.on("data", (chunk: Buffer) => {
+        if (settled) return;
         received += chunk.byteLength;
         if (received > MAX_BODY_BYTES) {
-          signal.removeEventListener("abort", onAbort);
-          stream.destroy();
-          res.destroy();
-          finish(err("too_large"));
+          failStream("too_large");
           return;
         }
         chunks.push(chunk);
       });
 
-      stream.on("error", () => {
-        signal.removeEventListener("abort", onAbort);
-        res.destroy();
-        finish(err("network_error"));
-      });
+      stream.on("error", () => failStream("network_error"));
 
       stream.on("end", () => {
         signal.removeEventListener("abort", onAbort);

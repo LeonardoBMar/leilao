@@ -184,7 +184,10 @@ export function validatePublicUrlSyntax(rawUrl: string): Result<URL, "invalid_ur
   if (url.username || url.password) return err("blocked_host");
   if (!ALLOWED_PORTS.has(url.port)) return err("blocked_host");
 
-  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
   if (
     host === "" ||
     host === "localhost" ||
@@ -216,7 +219,10 @@ export async function resolvePublicUrl(
   if (!parsed.ok) return parsed;
 
   const url = parsed.value;
-  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
   const ipVersion = isIP(host);
   if (ipVersion === 4 || ipVersion === 6) {
     return ok({ url, address: host, family: ipVersion });
