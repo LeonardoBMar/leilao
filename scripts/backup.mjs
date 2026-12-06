@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { finished } from "node:stream/promises";
+import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 
 import nextEnv from "@next/env";
@@ -68,8 +68,26 @@ const PROFILES_TABLE = { name: "user_profiles", orderBy: "user_id" };
 async function writeChunk(stream, chunk) {
   if (!stream.write(chunk)) {
     await new Promise((resolve, reject) => {
-      stream.once("drain", resolve);
-      stream.once("error", reject);
+      const cleanup = () => {
+        stream.off("drain", onDrain);
+        stream.off("error", onError);
+        stream.off("close", onClose);
+      };
+      const onDrain = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = (error) => {
+        cleanup();
+        reject(error);
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error("Stream de escrita encerrado inesperadamente."));
+      };
+      stream.once("drain", onDrain);
+      stream.once("error", onError);
+      stream.once("close", onClose);
     });
   }
 }
@@ -84,7 +102,9 @@ async function dumpTableToNdjsonGzip(client, tablesDir, { name, orderBy }, onRow
   const gzip = createGzip();
   const output = createWriteStream(filePath);
   const hash = createHash("sha256");
-  gzip.pipe(output);
+  const pipeDone = pipeline(gzip, output);
+  // Evita UnhandledRejection se o disco falhar antes do `await pipeDone`.
+  pipeDone.catch(() => {});
 
   let rowCount = 0;
   const cursorName = "backup_export_cursor";
@@ -101,12 +121,16 @@ async function dumpTableToNdjsonGzip(client, tablesDir, { name, orderBy }, onRow
         if (onRow) onRow(row);
       }
     }
+    gzip.end();
+    await pipeDone;
+  } catch (error) {
+    gzip.destroy();
+    output.destroy();
+    throw error;
   } finally {
-    await client.query(`CLOSE "${cursorName}"`);
+    await client.query(`CLOSE "${cursorName}"`).catch(() => {});
   }
 
-  gzip.end();
-  await finished(output);
   return { file: relativeFile, rows: rowCount, sha256: hash.digest("hex") };
 }
 

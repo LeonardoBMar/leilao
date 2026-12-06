@@ -83,14 +83,23 @@ async function openBackupSource(backupDir) {
       }
       const hash = createHash("sha256");
       let seen = 0;
+      const fileStream = createReadStream(target);
       const gunzip = createGunzip();
-      const input = createReadStream(target).pipe(gunzip);
+      // `.pipe()` não propaga erro do ReadStream (ex.: ENOENT): encaminha para `gunzip` para abortar o `for await`.
+      fileStream.on("error", (error) => gunzip.destroy(error));
+      const input = fileStream.pipe(gunzip);
       const rl = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
-      for await (const line of rl) {
-        if (line === "") continue;
-        hash.update(`${line}\n`, "utf8");
-        seen += 1;
-        yield JSON.parse(line);
+      try {
+        for await (const line of rl) {
+          if (line === "") continue;
+          hash.update(`${line}\n`, "utf8");
+          seen += 1;
+          yield JSON.parse(line);
+        }
+      } finally {
+        rl.close();
+        gunzip.destroy();
+        fileStream.destroy();
       }
       if (seen !== entry.rows) {
         throw new Error(`Contagem divergente em ${table}: esperado ${entry.rows}, lido ${seen}.`);
@@ -484,7 +493,14 @@ async function main() {
   const backupDir = args[0];
   const isApply = args.includes("--apply");
   const ownerIndex = args.indexOf("--owner");
-  const newOwner = ownerIndex >= 0 ? args[ownerIndex + 1] : undefined;
+  let newOwner;
+  if (ownerIndex >= 0) {
+    const candidate = args[ownerIndex + 1];
+    if (!candidate || candidate.startsWith("--")) {
+      throw new Error("Informe o UUID do usuário logo após --owner.");
+    }
+    newOwner = candidate;
+  }
   if (!backupDir) {
     throw new Error("Informe a pasta do backup: npm run restore -- backups/<data> [--apply] [--owner <id>]");
   }
