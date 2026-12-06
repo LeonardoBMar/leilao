@@ -7,16 +7,24 @@ import { type ActionState, failure, formValues, validationError } from "@/lib/ac
 import { monthToUtc } from "@/lib/dates";
 import { requireUser } from "@/server/auth";
 import { FETCH_ERROR_NOTICES, importExternalLotForOwner, previewExternalLot } from "@/server/import-lot";
+import { checkUserRateLimit } from "@/server/rate-limit";
 
 import { confirmImportFormSchema, previewImportInputSchema } from "./import-schemas";
 import type { ImportPreviewResult } from "./types";
+
+const PREVIEW_IMPORT_RATE_LIMIT = 15;
+const PREVIEW_IMPORT_RATE_WINDOW_MS = 60_000;
 
 /** Passo 1 do Importador Universal: extrai dados da URL/texto, casa FIPE e busca comparáveis (D-98). */
 export async function previewImportAction(
   _prev: ActionState<ImportPreviewResult>,
   formData: FormData,
 ): Promise<ActionState<ImportPreviewResult>> {
-  await requireUser();
+  const user = await requireUser();
+  const rate = checkUserRateLimit(user.id, "import-preview", PREVIEW_IMPORT_RATE_LIMIT, PREVIEW_IMPORT_RATE_WINDOW_MS);
+  if (!rate.allowed) {
+    return failure(`Muitas pré-visualizações em sequência. Tente novamente em ${rate.retryAfterSeconds}s.`, formData);
+  }
   const parsed = previewImportInputSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return validationError(parsed.error, formData);
 
