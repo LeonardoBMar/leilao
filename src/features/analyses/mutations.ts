@@ -96,15 +96,21 @@ export async function createDraft(lotId: string, sourceId?: string): Promise<Res
   if (sourceId && !source) return err("source_not_found");
   const { listing } = lot;
   const preferences = source ? null : await getUserPreferences();
-  const premises =
-    source ??
-    (listing
+  const premises = source
+    ? {
+        ...source,
+        // Análises fixadas v1/v2 guardavam custos v3 como null (equivalentes a 0): normaliza no novo rascunho v3.
+        debtsCostCents: source.debtsCostCents ?? 0,
+        sellingCostCents: source.sellingCostCents ?? 0,
+        taxCostCents: source.taxCostCents ?? 0,
+      }
+    : listing
       ? draftDefaults(
           defaultsInputFromListing(listing, preferences?.region),
           draftSourceOf(listing),
           preferences?.costOverrides,
         )
-      : draftDefaults(UNKNOWN_VEHICLE, null, preferences?.costOverrides));
+      : draftDefaults(UNKNOWN_VEHICLE, null, preferences?.costOverrides);
 
   try {
     const createdAt = new Date();
