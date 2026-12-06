@@ -59,7 +59,7 @@ export async function ListingsView({ searchParams, basePath, auction, renderSave
           description={
             auction
               ? "Nenhum lote deste leilão atende aos filtros. Tire um filtro ou aumente a distância."
-              : "O coletor busca lotes novos a cada 4 horas. Tire um filtro ou aumente a distância."
+              : "O coletor atualiza o catálogo 3 vezes ao dia. Tire um filtro ou aumente a distância."
           }
           action={
             hasFilters ? (
