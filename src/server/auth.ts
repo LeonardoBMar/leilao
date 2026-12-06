@@ -19,7 +19,12 @@ export type SessionUser = { id: string; email: string | null; devBypass?: true }
  * (nunca confiar em `getSession()` no servidor). Lê cookies: chamar dentro de <Suspense>.
  */
 export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
-  const devUserId = devAuthUserId(process.env, (await headers()).get("host"));
+  const requestHeaders = await headers();
+  const devUserId = devAuthUserId(process.env, requestHeaders.get("host"), {
+    forwardedHost: requestHeaders.get("x-forwarded-host"),
+    forwardedFor: requestHeaders.get("x-forwarded-for"),
+    forwarded: requestHeaders.get("forwarded"),
+  });
   if (devUserId) return { id: devUserId, email: null, devBypass: true };
 
   const supabase = await createSupabaseServerClient();

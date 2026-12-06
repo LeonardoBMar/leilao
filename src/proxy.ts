@@ -41,7 +41,13 @@ export async function proxy(request: NextRequest) {
 
   // Nada entre createServerClient e getClaims(): é aqui que o token expirado é renovado.
   const { data } = await supabase.auth.getClaims();
-  const isAuthenticated = Boolean(data?.claims) || devAuthUserId(process.env, request.headers.get("host")) !== null;
+  const isAuthenticated =
+    Boolean(data?.claims) ||
+    devAuthUserId(process.env, request.headers.get("host"), {
+      forwardedHost: request.headers.get("x-forwarded-host"),
+      forwardedFor: request.headers.get("x-forwarded-for"),
+      forwarded: request.headers.get("forwarded"),
+    }) !== null;
   // Rotas de API que usam sessão (ex.: /api/v1/municipalities, D-94) respondem JSON mantendo cookies renovados.
   if (pathname === "/api" || pathname.startsWith("/api/")) return response;
   const isPublic = PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
