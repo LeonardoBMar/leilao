@@ -43,6 +43,7 @@ describe("devAuthUserId (D-31)", () => {
 
   it("recusa bypass quando cabeçalhos de proxy apontam para fora de loopback (D-84)", () => {
     expect(devAuthUserId(enabled, "127.0.0.1:3100", { forwardedHost: "tunel.ngrok-free.app" })).toBeNull();
+    expect(devAuthUserId(enabled, "127.0.0.1:3100", { forwardedHost: "[::1]evil.com" })).toBeNull();
     expect(devAuthUserId(enabled, "127.0.0.1:3100", { forwardedFor: "203.0.113.10, 127.0.0.1" })).toBeNull();
     expect(devAuthUserId(enabled, "127.0.0.1:3100", { forwarded: "for=203.0.113.10" })).toBeNull();
     expect(devAuthUserId(enabled, "localhost:3100", { forwardedHost: "localhost:3100", forwardedFor: "::1" })).toBe(

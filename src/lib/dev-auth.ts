@@ -50,7 +50,13 @@ export function devAuthUserId(env: DevAuthEnv, host: string | null, proxyHeaders
 /** Cabeçalho Host ou IP sem a porta ("[::1]:3100" → "[::1]", "::ffff:127.0.0.1" → "::ffff:127.0.0.1"). */
 function hostnameOf(host: string): string {
   const value = host.trim().toLowerCase();
-  if (value.startsWith("[")) return value.slice(0, value.indexOf("]") + 1);
+  if (value.startsWith("[")) {
+    const end = value.indexOf("]");
+    if (end < 0) return "";
+    const rest = value.slice(end + 1);
+    if (rest !== "" && !/^:\d+$/.test(rest)) return "";
+    return value.slice(0, end + 1);
+  }
   // IPv6 literal sem colchetes (ex.: "::1" ou "::ffff:127.0.0.1" em X-Forwarded-For): preserva intacto.
   if (value.indexOf(":") !== value.lastIndexOf(":")) return value;
   return value.split(":")[0] ?? value;
