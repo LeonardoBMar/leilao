@@ -64,6 +64,7 @@ export async function AnalysisView({
     id: analysis.id,
     version: analysis.version,
     status: analysis.status,
+    formulaVersion: analysis.outputs?.formulaVersion ?? null,
     inputs: analysis.inputs,
     fipeValue: analysis.references.fipeValue,
     expectedHoldDays: analysis.references.expectedHoldDays,

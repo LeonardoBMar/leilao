@@ -11,6 +11,8 @@ export type AnalysisDiffSnapshot = {
   id: string;
   version: number;
   status: "draft" | "fixed";
+  /** Versão da fórmula quando fixada (`< 3` tinha `debtsCost`/`sellingCost`/`taxCost` nulos equivalentes a zero). */
+  formulaVersion?: number | null;
   inputs: AnalysisInputs;
   fipeValue: Cents | null;
   expectedHoldDays?: number | null;
@@ -77,8 +79,21 @@ const MONEY_FIELDS: readonly DiffMoneyField[] = [
   "taxCost",
 ];
 
+const LEGACY_V3_FIELDS = new Set<DiffMoneyField>(["debtsCost", "sellingCost", "taxCost"]);
+
 function moneyValueOf(snapshot: AnalysisDiffSnapshot, field: DiffMoneyField): Cents | null {
-  return field === "fipeValue" ? snapshot.fipeValue : snapshot.inputs[field];
+  if (field === "fipeValue") return snapshot.fipeValue;
+  const value = snapshot.inputs[field];
+  if (
+    value === null &&
+    LEGACY_V3_FIELDS.has(field) &&
+    snapshot.status === "fixed" &&
+    snapshot.formulaVersion != null &&
+    snapshot.formulaVersion < 3
+  ) {
+    return cents(0);
+  }
+  return value;
 }
 
 function commissionChanged(a: AnalysisInputs, b: AnalysisInputs): boolean {

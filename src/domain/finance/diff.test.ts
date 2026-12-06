@@ -115,4 +115,21 @@ describe("diffAnalyses", () => {
       deltaDays: 15,
     });
   });
+
+  it("normaliza custos v3 nulos de análises fixadas legadas (v1/v2) como zero sem falsos positivos", () => {
+    const legacy = snapshot({
+      version: 1,
+      status: "fixed",
+      formulaVersion: 2,
+      inputs: { ...baseInputs, debtsCost: null, sellingCost: null, taxCost: null },
+    });
+    const currentV3 = snapshot({
+      version: 2,
+      status: "fixed",
+      formulaVersion: 3,
+      inputs: { ...baseInputs, debtsCost: cents(0), sellingCost: cents(0), taxCost: cents(0) },
+    });
+    expect(diffAnalyses(legacy, currentV3).changes).toEqual([]);
+    expect(diffAnalyses(currentV3, legacy).changes).toEqual([]);
+  });
 });
