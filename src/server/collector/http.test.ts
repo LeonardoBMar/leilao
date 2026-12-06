@@ -302,6 +302,46 @@ describe("createPoliteFetcher", () => {
     expect(calls.map((c) => c.url)).toEqual(["https://leilao.example/redirect-dns"]);
   });
 
+  it("retenta falha transitória de DNS em vez de classificar como bloqueio anti-SSRF e respeita deadline antes do DNS", async () => {
+    const clock = fakeClock();
+    let dnsAttempts = 0;
+    const { impl } = fakeFetch([new Response("recuperado")]);
+    const fetcher = createPoliteFetcher({
+      fetchImpl: impl,
+      lookupHost: async () => {
+        dnsAttempts += 1;
+        if (dnsAttempts === 1) throw new Error("EAI_AGAIN");
+        return [{ address: "93.184.216.34", family: 4 }];
+      },
+      sleep: clock.sleep,
+      now: clock.now,
+      minIntervalMs: 0,
+      random: () => 0.5,
+    });
+
+    expect(await fetcher.get("https://leilao.example/dns-flaky")).toEqual({ ok: true, text: "recuperado" });
+    expect(dnsAttempts).toBe(2);
+    expect(clock.waits).toEqual([2_000]);
+
+    let lookupAfterDeadline = 0;
+    const expired = createPoliteFetcher({
+      fetchImpl: impl,
+      lookupHost: async () => {
+        lookupAfterDeadline += 1;
+        return [{ address: "93.184.216.34", family: 4 }];
+      },
+      sleep: clock.sleep,
+      now: () => 10_000,
+      deadline: 5_000,
+    });
+    expect(await expired.get("https://leilao.example/expired")).toEqual({
+      ok: false,
+      status: null,
+      error: DEADLINE_ERROR,
+    });
+    expect(lookupAfterDeadline).toBe(0);
+  });
+
   it("inclui o código e a mensagem de `error.cause` quando o fetch falha na camada de rede/TLS", async () => {
     const clock = fakeClock();
     const cause = Object.assign(new Error("unable to verify the first certificate"), {

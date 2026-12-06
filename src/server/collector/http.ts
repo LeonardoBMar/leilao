@@ -2,7 +2,14 @@ import "server-only";
 
 import type { FetchOutcome, SourceHttp } from "@/sources/types";
 
-import { type DnsLookupFn, resolvePublicUrl, validatePublicUrlSyntax } from "../url-guard";
+import { headerString, pinnedRequest } from "../pinned-http";
+import {
+  type DnsLookupFn,
+  type ResolvedPublicUrl,
+  resolvePublicUrl,
+  type UrlGuardError,
+  validatePublicUrlSyntax,
+} from "../url-guard";
 import { installExtraCaCertificates } from "./tls";
 
 export const COLLECTOR_USER_AGENT = "LeilaoTracker/1.0 (+https://github.com/LeonardoBMar/leilao)";
@@ -73,22 +80,42 @@ export function createPoliteFetcher({
   deadline = Number.POSITIVE_INFINITY,
 }: Options = {}): PoliteFetcher {
   if (fetchImpl === fetch) installExtraCaCertificates();
-  const shouldResolveDns = lookupHost !== undefined || fetchImpl === fetch;
+  const usePinnedHttp = fetchImpl === fetch;
+  const shouldResolveDns = lookupHost !== undefined || usePinnedHttp;
   let lastRequestAt = Number.NEGATIVE_INFINITY;
   let requests = 0;
   let siteFailing = false;
   let deadlineReached = false;
 
-  async function isAllowedTargetUrl(rawUrl: string): Promise<boolean> {
-    if (!validatePublicUrlSyntax(rawUrl).ok) return false;
-    if (!shouldResolveDns) return true;
-    const resolved = await resolvePublicUrl(rawUrl, lookupHost);
-    return resolved.ok;
+  async function resolveTarget(
+    rawUrl: string,
+    dnsTimeoutMs: number,
+  ): Promise<{ ok: true; target: ResolvedPublicUrl | null } | { ok: false; error: UrlGuardError }> {
+    const syntax = validatePublicUrlSyntax(rawUrl);
+    if (!syntax.ok) return { ok: false, error: syntax.error };
+    if (!shouldResolveDns) return { ok: true, target: null };
+    const resolved = await resolvePublicUrl(rawUrl, lookupHost, dnsTimeoutMs);
+    return resolved.ok ? { ok: true, target: resolved.value } : { ok: false, error: resolved.error };
+  }
+
+  function mapUrlGuardError(error: UrlGuardError, isRedirect: boolean) {
+    if (error === "network_error") {
+      return { ok: false as const, status: null, error: "falha na resolução DNS", retry: true };
+    }
+    return {
+      ok: false as const,
+      status: null,
+      error: isRedirect
+        ? "redirecionamento bloqueado pela política do coletor"
+        : "URL bloqueada pela política do coletor",
+      retry: false,
+    };
   }
 
   async function attempt({ url, form }: Request): Promise<FetchOutcome & { retryAfterMs?: number; retry: boolean }> {
-    if (!(await isAllowedTargetUrl(url))) {
-      return { ok: false, status: null, error: "URL bloqueada pela política do coletor", retry: false };
+    const initialSyntax = validatePublicUrlSyntax(url);
+    if (!initialSyntax.ok) {
+      return mapUrlGuardError(initialSyntax.error, false);
     }
     if (deadlineReached || now() >= deadline) {
       deadlineReached = true;
@@ -106,84 +133,129 @@ export function createPoliteFetcher({
       deadlineReached = true;
       return { ok: false, status: null, error: DEADLINE_ERROR, retry: false };
     }
+
+    const initialResolved = await resolveTarget(url, Math.max(1, Math.min(timeoutMs, deadline - now())));
+    if (!initialResolved.ok) {
+      return mapUrlGuardError(initialResolved.error, false);
+    }
+    if (now() >= deadline) {
+      deadlineReached = true;
+      return { ok: false, status: null, error: DEADLINE_ERROR, retry: false };
+    }
+
     lastRequestAt = now();
     requests++;
     try {
       let currentUrl = url;
+      let currentTarget = initialResolved.target;
       let currentMethod: "GET" | "POST" = form ? "POST" : "GET";
       let currentBody = form ? new URLSearchParams(form) : undefined;
-      let response: Response;
 
       for (let redirects = 0; ; redirects++) {
         if (now() >= deadline) {
           deadlineReached = true;
           return { ok: false, status: null, error: DEADLINE_ERROR, retry: false };
         }
-        response = await fetchImpl(currentUrl, {
-          method: currentMethod,
-          headers: { "user-agent": userAgent, accept: "text/html,application/xml,application/json;q=0.9,*/*;q=0.8" },
-          ...(currentBody ? { body: currentBody } : {}),
-          redirect: "manual",
-          // O tempo da requisição também para no fim da execução.
-          signal: AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, deadline - now()))),
-        });
-        if (response.url && response.url !== currentUrl && !(await isAllowedTargetUrl(response.url))) {
-          await response.body?.cancel().catch(() => {});
-          return {
-            ok: false,
-            status: null,
-            error: "redirecionamento bloqueado pela política do coletor",
-            retry: false,
-          };
-        }
-        if (!REDIRECT_STATUSES.has(response.status)) break;
+        const hopTimeoutMs = Math.max(1, Math.min(timeoutMs, deadline - now()));
+        let status: number;
+        let location: string | null;
+        let retryAfterHeader: string | null;
+        let okText: string | null = null;
 
-        const location = response.headers.get("location");
-        if (!location) break;
-        await response.body?.cancel().catch(() => {});
+        if (usePinnedHttp && currentTarget !== null) {
+          const pinned = await pinnedRequest(currentTarget, {
+            method: currentMethod,
+            headers: {
+              "user-agent": userAgent,
+              accept: "text/html,application/xml,application/json;q=0.9,*/*;q=0.8",
+              ...(currentBody ? { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" } : {}),
+            },
+            ...(currentBody ? { body: currentBody.toString() } : {}),
+            signal: AbortSignal.timeout(hopTimeoutMs),
+            maxBytes,
+            beforeBody: (resStatus) => (resStatus >= 200 && resStatus < 300 ? "read" : "skip"),
+          });
+          if (!pinned.ok) {
+            if (pinned.kind === "too_large") {
+              return { ok: false, status: pinned.status, error: "resposta excede o limite de tamanho", retry: false };
+            }
+            return { ok: false, status: null, error: formatFetchError(pinned.error), retry: true };
+          }
+          status = pinned.status;
+          location = headerString(pinned.headers, "location") || null;
+          retryAfterHeader = headerString(pinned.headers, "retry-after") || null;
+          if (status >= 200 && status < 300) okText = pinned.body;
+        } else {
+          const response = await fetchImpl(currentUrl, {
+            method: currentMethod,
+            headers: { "user-agent": userAgent, accept: "text/html,application/xml,application/json;q=0.9,*/*;q=0.8" },
+            ...(currentBody ? { body: currentBody } : {}),
+            redirect: "manual",
+            // O tempo da requisição também para no fim da execução.
+            signal: AbortSignal.timeout(hopTimeoutMs),
+          });
+          if (response.url && response.url !== currentUrl) {
+            const responseCheck = await resolveTarget(response.url, Math.max(1, Math.min(timeoutMs, deadline - now())));
+            if (!responseCheck.ok) {
+              await response.body?.cancel().catch(() => {});
+              return mapUrlGuardError(responseCheck.error, true);
+            }
+          }
+          status = response.status;
+          location = response.headers.get("location");
+          retryAfterHeader = response.headers.get("retry-after");
 
-        if (redirects >= MAX_REDIRECTS) {
-          return { ok: false, status: response.status, error: "redirecionamentos em excesso", retry: false };
+          if (REDIRECT_STATUSES.has(status) && location) {
+            await response.body?.cancel().catch(() => {});
+          } else if (response.ok) {
+            const text = await readTextWithLimit(response, maxBytes);
+            if (text === null) {
+              return { ok: false, status, error: "resposta excede o limite de tamanho", retry: false };
+            }
+            okText = text;
+          } else {
+            await response.body?.cancel().catch(() => {});
+          }
         }
-        let nextUrl: string;
-        try {
-          nextUrl = new URL(location, currentUrl).toString();
-        } catch {
-          return {
-            ok: false,
-            status: null,
-            error: "redirecionamento bloqueado pela política do coletor",
-            retry: false,
-          };
+
+        if (REDIRECT_STATUSES.has(status) && location) {
+          if (redirects >= MAX_REDIRECTS) {
+            return { ok: false, status, error: "redirecionamentos em excesso", retry: false };
+          }
+          let nextUrl: string;
+          try {
+            nextUrl = new URL(location, currentUrl).toString();
+          } catch {
+            return mapUrlGuardError("invalid_url", true);
+          }
+          if (now() >= deadline) {
+            deadlineReached = true;
+            return { ok: false, status: null, error: DEADLINE_ERROR, retry: false };
+          }
+          const nextResolved = await resolveTarget(nextUrl, Math.max(1, Math.min(timeoutMs, deadline - now())));
+          if (!nextResolved.ok) {
+            return mapUrlGuardError(nextResolved.error, true);
+          }
+          currentUrl = nextUrl;
+          currentTarget = nextResolved.target;
+          if (status !== 307 && status !== 308 && currentMethod === "POST") {
+            currentMethod = "GET";
+            currentBody = undefined;
+          }
+          continue;
         }
-        if (!(await isAllowedTargetUrl(nextUrl))) {
-          return {
-            ok: false,
-            status: null,
-            error: "redirecionamento bloqueado pela política do coletor",
-            retry: false,
-          };
+
+        if (okText !== null) {
+          return { ok: true, text: okText, retry: false };
         }
-        currentUrl = nextUrl;
-        if (response.status !== 307 && response.status !== 308 && currentMethod === "POST") {
-          currentMethod = "GET";
-          currentBody = undefined;
-        }
+        return {
+          ok: false,
+          status,
+          error: `HTTP ${status}`,
+          retry: RETRY_STATUSES.has(status),
+          retryAfterMs: parseRetryAfter(retryAfterHeader, now()),
+        };
       }
-      if (response.ok) {
-        const text = await readTextWithLimit(response, maxBytes);
-        if (text === null) {
-          return { ok: false, status: response.status, error: "resposta excede o limite de tamanho", retry: false };
-        }
-        return { ok: true, text, retry: false };
-      }
-      return {
-        ok: false,
-        status: response.status,
-        error: `HTTP ${response.status}`,
-        retry: RETRY_STATUSES.has(response.status),
-        retryAfterMs: parseRetryAfter(response.headers.get("retry-after"), now()),
-      };
     } catch (error) {
       return { ok: false, status: null, error: formatFetchError(error), retry: true };
     }
