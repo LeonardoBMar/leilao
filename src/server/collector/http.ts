@@ -127,7 +127,7 @@ export function createPoliteFetcher({
           // O tempo da requisição também para no fim da execução.
           signal: AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, deadline - now()))),
         });
-        if (response.url && !(await isAllowedTargetUrl(response.url))) {
+        if (response.url && response.url !== currentUrl && !(await isAllowedTargetUrl(response.url))) {
           await response.body?.cancel().catch(() => {});
           return {
             ok: false,
