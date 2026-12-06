@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
-import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import { createGunzip } from "node:zlib";
 
 import nextEnv from "@next/env";
@@ -85,19 +85,35 @@ async function openBackupSource(backupDir) {
       let seen = 0;
       const fileStream = createReadStream(target);
       const gunzip = createGunzip();
-      // `.pipe()` não propaga erro do ReadStream (ex.: ENOENT): encaminha para `gunzip` para abortar o `for await`.
+      // Encaminha erro do ReadStream (ex.: ENOENT) para `gunzip`; `for await` no Readable captura ambos sem crash.
       fileStream.on("error", (error) => gunzip.destroy(error));
       const input = fileStream.pipe(gunzip);
-      const rl = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
+      const decoder = new StringDecoder("utf8");
+      let buffered = "";
       try {
-        for await (const line of rl) {
-          if (line === "") continue;
-          hash.update(`${line}\n`, "utf8");
+        for await (const chunk of input) {
+          buffered += decoder.write(chunk);
+          let newlineIndex = buffered.indexOf("\n");
+          while (newlineIndex >= 0) {
+            const rawLine = buffered.slice(0, newlineIndex);
+            buffered = buffered.slice(newlineIndex + 1);
+            const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+            if (line !== "") {
+              hash.update(`${line}\n`, "utf8");
+              seen += 1;
+              yield JSON.parse(line);
+            }
+            newlineIndex = buffered.indexOf("\n");
+          }
+        }
+        buffered += decoder.end();
+        const trailing = buffered.endsWith("\r") ? buffered.slice(0, -1) : buffered;
+        if (trailing !== "") {
+          hash.update(`${trailing}\n`, "utf8");
           seen += 1;
-          yield JSON.parse(line);
+          yield JSON.parse(trailing);
         }
       } finally {
-        rl.close();
         gunzip.destroy();
         fileStream.destroy();
       }
