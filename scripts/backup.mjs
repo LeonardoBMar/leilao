@@ -1,22 +1,27 @@
 // Backup do Leilão Tracker (SPEC §11). Uso: `npm run backup`.
 //
-// - Banco: exporta as tabelas do domínio para JSON, com as migrations aplicadas (versão do schema).
-//   Usa DIRECT_URL (conexão de sessão). Somente leitura.
+// - Banco: exporta cada tabela em streaming via cursor PostgreSQL (`DECLARE CURSOR`) para
+//   `tables/<tabela>.ndjson.gz` com checksum SHA-256 e metadados em `manifest.json` (`format: 2`).
+//   Usa DIRECT_URL (conexão de sessão). Somente leitura e memória constante.
 // - Fotos: se SUPABASE_SECRET_KEY estiver definida (somente na máquina de quem faz o backup, nunca na Vercel),
 //   baixa os arquivos do bucket. Sem ela, o backup avisa que as fotos não foram incluídas.
 //
-// Saída: backups/<data>/database.json (+ photos/). A pasta backups/ não é versionada.
+// Saída: backups/<data>/manifest.json + tables/*.ndjson.gz (+ photos/). A pasta backups/ não é versionada.
 
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { finished } from "node:stream/promises";
+import { createGzip } from "node:zlib";
 
 import nextEnv from "@next/env";
 import { createClient } from "@supabase/supabase-js";
 import pg from "pg";
 
 nextEnv.loadEnvConfig(process.cwd(), false, { info() {}, error: console.error });
+
+const CURSOR_BATCH_SIZE = 2_000;
 
 /**
  * Ordem de dependência (chaves estrangeiras). A restauração insere nesta mesma ordem, depois do catálogo: lotes podem
@@ -60,47 +65,49 @@ const PREFERENCES_TABLE = { name: "user_preferences", orderBy: "owner_id" };
 /** Papéis administrativos por usuário (D-90). */
 const PROFILES_TABLE = { name: "user_profiles", orderBy: "user_id" };
 
-/**
- * Grava o JSON do backup em stream, linha a linha por tabela, evitando estourar o limite de string da V8
- * quando `listings` e `listing_observations` crescem. Mantém o formato `format: 1` compatível com `restore.mjs`.
- */
-async function writeJsonBackup(filePath, backup) {
-  const stream = createWriteStream(filePath, { encoding: "utf8" });
-  const write = async (chunk) => {
-    if (!stream.write(chunk)) {
-      await new Promise((resolve, reject) => {
-        stream.once("drain", resolve);
-        stream.once("error", reject);
-      });
-    }
-  };
-  const writeSection = async (entries) => {
-    await write("{");
-    let firstTable = true;
-    for (const [tableName, rows] of entries) {
-      if (!firstTable) await write(",");
-      firstTable = false;
-      await write(`${JSON.stringify(tableName)}:[`);
-      for (let i = 0; i < rows.length; i += 1) {
-        if (i > 0) await write(",");
-        await write(JSON.stringify(rows[i]));
-      }
-      await write("]");
-    }
-    await write("}");
-  };
+async function writeChunk(stream, chunk) {
+  if (!stream.write(chunk)) {
+    await new Promise((resolve, reject) => {
+      stream.once("drain", resolve);
+      stream.once("error", reject);
+    });
+  }
+}
 
-  await write(
-    `{"format":${JSON.stringify(backup.format)},"createdAt":${JSON.stringify(backup.createdAt)},"migrations":${JSON.stringify(backup.migrations)},"tables":`,
-  );
-  await writeSection(Object.entries(backup.tables));
-  await write(',"catalog":');
-  await writeSection(Object.entries(backup.catalog));
-  await write(',"watches":');
-  await writeSection(Object.entries(backup.watches));
-  await write("}\n");
-  stream.end();
-  await finished(stream);
+/**
+ * Exporta uma tabela em streaming via cursor SQL para `<tablesDir>/<name>.ndjson.gz`,
+ * mantendo uso constante de RAM e calculando SHA-256 do conteúdo NDJSON descomprimido.
+ */
+async function dumpTableToNdjsonGzip(client, tablesDir, { name, orderBy }, onRow) {
+  const relativeFile = `tables/${name}.ndjson.gz`;
+  const filePath = path.join(tablesDir, `${name}.ndjson.gz`);
+  const gzip = createGzip();
+  const output = createWriteStream(filePath);
+  const hash = createHash("sha256");
+  gzip.pipe(output);
+
+  let rowCount = 0;
+  const cursorName = "backup_export_cursor";
+  await client.query(`DECLARE "${cursorName}" NO SCROLL CURSOR FOR SELECT * FROM "${name}" ORDER BY ${orderBy}`);
+  try {
+    while (true) {
+      const { rows } = await client.query(`FETCH ${CURSOR_BATCH_SIZE} FROM "${cursorName}"`);
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const line = `${JSON.stringify(row)}\n`;
+        hash.update(line, "utf8");
+        await writeChunk(gzip, line);
+        rowCount += 1;
+        if (onRow) onRow(row);
+      }
+    }
+  } finally {
+    await client.query(`CLOSE "${cursorName}"`);
+  }
+
+  gzip.end();
+  await finished(output);
+  return { file: relativeFile, rows: rowCount, sha256: hash.digest("hex") };
 }
 
 async function main() {
@@ -109,14 +116,16 @@ async function main() {
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const outDir = path.join("backups", stamp);
-  await mkdir(outDir, { recursive: true });
+  const tablesDir = path.join(outDir, "tables");
+  await mkdir(tablesDir, { recursive: true });
 
   const client = new pg.Client({ connectionString: databaseUrl });
   await client.connect();
-  const tables = {};
-  const catalog = {};
-  const watches = {};
+
+  const manifestTables = {};
+  const lotImages = [];
   let migrations = [];
+
   try {
     // Leitura consistente de todas as tabelas no mesmo instante.
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -125,57 +134,56 @@ async function main() {
         "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by migration_name",
       )
     ).rows.map((row) => row.migration_name);
-    for (const table of TABLES) {
-      tables[table.name] = (await client.query(`select * from "${table.name}" order by ${table.orderBy}`)).rows;
-    }
+
+    const plan = [...TABLES.map((table) => ({ section: "tables", ...table }))];
     if (migrations.some((name) => name.endsWith("_add_finance_v3_and_post_auction"))) {
-      for (const table of POST_AUCTION_TABLES) {
-        tables[table.name] = (await client.query(`select * from "${table.name}" order by ${table.orderBy}`)).rows;
-      }
+      plan.push(...POST_AUCTION_TABLES.map((table) => ({ section: "tables", ...table })));
     }
     if (migrations.some((name) => name.endsWith("_add_listings_catalog"))) {
-      catalog.sources = (await client.query('select * from "sources" order by id')).rows;
+      plan.push({ section: "catalog", name: "sources", orderBy: "id" });
       if (migrations.some((name) => name.endsWith("_fipe_catalog_and_matches"))) {
-        catalog.fipe_matches = (await client.query('select * from "fipe_matches" order by vehicle_key, id')).rows;
+        plan.push({ section: "catalog", name: "fipe_matches", orderBy: "vehicle_key, id" });
       }
-      for (const table of CATALOG_TABLES) {
-        catalog[table.name] = (await client.query(`select * from "${table.name}" order by ${table.orderBy}`)).rows;
-      }
+      plan.push(...CATALOG_TABLES.map((table) => ({ section: "catalog", ...table })));
     }
     if (migrations.some((name) => name.endsWith("_add_watches_alerts"))) {
-      for (const table of WATCH_TABLES) {
-        watches[table.name] = (await client.query(`select * from "${table.name}" order by ${table.orderBy}`)).rows;
-      }
+      plan.push(...WATCH_TABLES.map((table) => ({ section: "watches", ...table })));
     }
     if (migrations.some((name) => name.endsWith("_listing_dismissals"))) {
-      watches[DISMISSAL_TABLE.name] = (
-        await client.query(`select * from "${DISMISSAL_TABLE.name}" order by ${DISMISSAL_TABLE.orderBy}`)
-      ).rows;
+      plan.push({ section: "watches", ...DISMISSAL_TABLE });
     }
     if (migrations.some((name) => name.endsWith("_add_user_preferences"))) {
-      watches[PREFERENCES_TABLE.name] = (
-        await client.query(`select * from "${PREFERENCES_TABLE.name}" order by ${PREFERENCES_TABLE.orderBy}`)
-      ).rows;
+      plan.push({ section: "watches", ...PREFERENCES_TABLE });
     }
     if (migrations.some((name) => name.endsWith("_add_user_profiles"))) {
-      watches[PROFILES_TABLE.name] = (
-        await client.query(`select * from "${PROFILES_TABLE.name}" order by ${PROFILES_TABLE.orderBy}`)
-      ).rows;
+      plan.push({ section: "watches", ...PROFILES_TABLE });
+    }
+
+    for (const entry of plan) {
+      const collectImages =
+        entry.name === "lot_images"
+          ? (row) => lotImages.push({ storage_path: row.storage_path, mime_type: row.mime_type })
+          : undefined;
+      const meta = await dumpTableToNdjsonGzip(client, tablesDir, entry, collectImages);
+      manifestTables[entry.name] = { section: entry.section, ...meta };
     }
     await client.query("COMMIT");
   } finally {
     await client.end();
   }
 
-  const backup = { format: 1, createdAt: new Date().toISOString(), migrations, tables, catalog, watches };
-  await writeJsonBackup(path.join(outDir, "database.json"), backup);
+  const manifest = {
+    format: 2,
+    createdAt: new Date().toISOString(),
+    migrations,
+    tables: manifestTables,
+  };
+  await writeFile(path.join(outDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
-  const counts = Object.fromEntries(
-    Object.entries({ ...tables, ...catalog, ...watches }).map(([name, rows]) => [name, rows.length]),
-  );
-  console.log(`Banco: ${outDir}/database.json`, counts);
+  const counts = Object.fromEntries(Object.entries(manifestTables).map(([name, meta]) => [name, meta.rows]));
+  console.log(`Banco: ${outDir}/manifest.json`, counts);
 
-  await backupPhotos(tables.lot_images, outDir);
+  await backupPhotos(lotImages, outDir);
 }
 
 async function backupPhotos(images, outDir) {
@@ -206,8 +214,8 @@ async function backupPhotos(images, outDir) {
     await writeFile(target, Buffer.from(await data.arrayBuffer()));
     saved += 1;
   }
-  console.log(`Fotos: ${saved} de ${images.length} salvas em ${outDir}/photos`);
-  if (missing.length > 0) console.warn("Fotos registradas sem arquivo no Storage:", missing);
+  console.log(`Fotos: ${saved} de ${images.length} salvas em ${outDir}/photos.`);
+  if (missing.length > 0) console.warn("Fotos ausentes no bucket:", missing);
 }
 
 main().catch((error) => {
