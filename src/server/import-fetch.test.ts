@@ -22,7 +22,11 @@ describe("isPrivateIp", () => {
     expect(isPrivateIp("fe80::1")).toBe(true);
     expect(isPrivateIp("ff02::1")).toBe(true);
     expect(isPrivateIp("64:ff9b::127.0.0.1")).toBe(true);
+    expect(isPrivateIp("64:ff9b:1::1")).toBe(true);
     expect(isPrivateIp("::ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateIp("::ffff:7f00:1")).toBe(true);
+    expect(isPrivateIp("0:0:0:0:0:ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateIp("::7f00:1")).toBe(true);
   });
 
   it("aceita endereços públicos IPv4 e IPv6", () => {
@@ -48,5 +52,7 @@ describe("validateTargetUrl", () => {
       error: "blocked_host",
     });
     expect(await validateTargetUrl("https://db.internal/lot")).toEqual({ ok: false, error: "blocked_host" });
+    expect(await validateTargetUrl("http://8.8.8.8:6379/lot")).toEqual({ ok: false, error: "blocked_host" });
+    expect(await validateTargetUrl("https://example.com:5432/lot")).toEqual({ ok: false, error: "blocked_host" });
   });
 });
