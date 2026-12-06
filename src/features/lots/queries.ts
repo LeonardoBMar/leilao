@@ -417,6 +417,16 @@ export async function listLotsByAuction(filters: LotFilters): Promise<LotGroupPa
   };
 }
 
+/** Confirma posse do lote sem carregar detalhes (evita I/O ou parsing pesado em ações públicas). */
+export async function hasOwnedLot(id: string): Promise<boolean> {
+  const user = await requireUser();
+  const row = await db.lot.findFirst({
+    where: { id, ownerId: user.id },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
 /** `null` para inexistente ou de outro dono; quem renderiza decide `notFound()`. */
 export async function getLot(id: string): Promise<LotDetail | null> {
   const user = await requireUser();

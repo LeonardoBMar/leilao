@@ -13,6 +13,7 @@ import { extractPdfText, MAX_PDF_BYTES } from "@/lib/pdf-text";
 import { entityId } from "@/lib/schemas";
 import { requireUser } from "@/server/auth";
 import { refreshTrackedListingForOwner } from "@/server/collector/refresh-listing";
+import { checkUserRateLimit } from "@/server/rate-limit";
 
 import {
   createLot,
@@ -28,7 +29,7 @@ import {
   updateLot,
   updateLotsState,
 } from "./mutations";
-import { getLot } from "./queries";
+import { getLot, hasOwnedLot } from "./queries";
 import { currentBidInputSchema, lotIdSchema, lotInputSchema } from "./schemas";
 
 const NOT_FOUND = "Lote não encontrado.";
@@ -185,6 +186,8 @@ export async function toggleDiligenceItemAction(
 
 const MAX_NOTICE_FILE_BYTES = MAX_PDF_BYTES;
 const MAX_NOTICE_TEXT_CHARS = 250_000;
+const NOTICE_AUDIT_RATE_LIMIT = 12;
+const NOTICE_AUDIT_RATE_WINDOW_MS = 60_000;
 
 /** Executa auditoria determinística de edital (texto colado ou PDF/TXT) e salva o resumo no lote (D-97). */
 export async function auditLotNoticeAction(
@@ -192,8 +195,17 @@ export async function auditLotNoticeAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  // Autentica, limita taxa e confirma posse antes de ler/descomprimir PDF (evita DoS sem sessão).
+  const user = await requireUser();
   const parsedId = lotIdSchema.safeParse(lotId);
   if (!parsedId.success) return failure(NOT_FOUND);
+
+  const rate = checkUserRateLimit(user.id, "notice-audit", NOTICE_AUDIT_RATE_LIMIT, NOTICE_AUDIT_RATE_WINDOW_MS);
+  if (!rate.allowed) {
+    return failure(`Muitas auditorias em sequência. Tente novamente em ${rate.retryAfterSeconds}s.`, formData);
+  }
+
+  if (!(await hasOwnedLot(parsedId.data))) return failure(NOT_FOUND);
 
   const fileEntry = formData.get("noticeFile");
   const rawTextEntry = formData.get("noticeText");
