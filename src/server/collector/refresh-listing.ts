@@ -59,6 +59,7 @@ export async function refreshTrackedListingForOwner(
   lotId: string,
   ownerId: string,
   now: Date = new Date(),
+  clock: () => number = Date.now,
 ): Promise<RefreshLotBidOutcome> {
   const rate = checkUserRateLimit(ownerId, "refresh-lot", USER_REFRESH_LIMIT, USER_REFRESH_WINDOW_MS, now.getTime());
   if (!rate.allowed) return { ok: false, error: { code: "rate_limited" } };
@@ -113,8 +114,8 @@ export async function refreshTrackedListingForOwner(
     const http = createPoliteFetcher({
       timeoutMs: ON_DEMAND_TIMEOUT_MS,
       maxAttempts: 2,
-      now: () => now.getTime(),
-      deadline: now.getTime() + ON_DEMAND_DEADLINE_MS,
+      now: clock,
+      deadline: clock() + ON_DEMAND_DEADLINE_MS,
     });
 
     const stored = adapter.usesStoredRaw ? lot.listing.raw : undefined;
