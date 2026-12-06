@@ -103,6 +103,12 @@ export function formatRatio(value: number): string {
   return percent.format(Math.round(value * 100) / 100);
 }
 
+const dayKey = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: APP_TIME_ZONE,
+});
 const dayParts = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
   month: "short",
@@ -125,7 +131,7 @@ export function formatDayParts(value: Date): { key: string; day: string; month: 
   const parts = Object.fromEntries(dayParts.formatToParts(value).map((part) => [part.type, part.value]));
   const month = (parts.month ?? "").replace(".", "");
   return {
-    key: `${parts.year}-${month}-${parts.day}`,
+    key: dayKey.format(value),
     day: parts.day ?? "",
     month: `${month} ${parts.year ?? ""}`,
     weekday: (parts.weekday ?? "").replace("-feira", ""),

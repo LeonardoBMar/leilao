@@ -20,7 +20,7 @@ describe("formatadores de agenda", () => {
   const auction = new Date("2030-10-02T13:00:00Z");
 
   it("separa o dia para agrupar leilões por data", () => {
-    expect(formatDayParts(auction)).toEqual({ key: "2030-out-02", day: "02", month: "out 2030", weekday: "quarta" });
+    expect(formatDayParts(auction)).toEqual({ key: "2030-10-02", day: "02", month: "out 2030", weekday: "quarta" });
   });
 
   it("usa o fuso do app: 01:00 UTC ainda é o dia anterior em São Paulo", () => {
