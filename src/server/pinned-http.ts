@@ -45,17 +45,12 @@ function createPinnedLookup(address: string, family: 4 | 6): LookupFunction {
   };
 }
 
-function createDecodedStream(res: http.IncomingMessage, maxBytes: number): Readable {
+function createDecodedStream(res: http.IncomingMessage): Readable {
   const encoding = headerString(res.headers, "content-encoding").trim().toLowerCase();
-  const options = { maxOutputLength: maxBytes };
-  if (encoding === "gzip" || encoding === "x-gzip") return res.pipe(createGunzip(options));
-  if (encoding === "deflate") return res.pipe(createInflate(options));
-  if (encoding === "br") return res.pipe(createBrotliDecompress(options));
+  if (encoding === "gzip" || encoding === "x-gzip") return res.pipe(createGunzip());
+  if (encoding === "deflate") return res.pipe(createInflate());
+  if (encoding === "br") return res.pipe(createBrotliDecompress());
   return res;
-}
-
-function isBufferTooLargeError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE";
 }
 
 /**
@@ -141,9 +136,10 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
         return;
       }
 
-      const stream = createDecodedStream(res, maxBytes);
+      const stream = createDecodedStream(res);
       const chunks: Buffer[] = [];
       let received = 0;
+      let rawReceived = 0;
 
       const onAbort = () => failStream("network_error", signal.reason ?? new Error("Aborted"));
 
@@ -160,11 +156,23 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
 
       signal.addEventListener("abort", onAbort, { once: true });
 
-      // `.pipe()` não propaga `'error'` de `res` para o stream descompressor: trata ambos explicitamente.
+      // `.pipe()` não propaga `'error'`/`'close'` de `res` para o descompressor, e respostas chunked comprimidas
+      // com saída zero precisam ter os bytes brutos limitados diretamente em `res`.
       if (stream !== res) {
+        res.on("data", (chunk: Buffer) => {
+          if (settled) return;
+          rawReceived += chunk.byteLength;
+          if (rawReceived > maxBytes) {
+            failStream("too_large", new Error("Compressed response exceeds limit"));
+          }
+        });
         res.on("error", (error) => failStream("network_error", error));
+        res.on("close", () => {
+          if (!settled && !res.complete) failStream("network_error", new Error("Response closed before end"));
+        });
       }
 
+      // Teto de bytes descomprimidos aplicado a cada chunk emitido pelo descompressor (evita zip/brotli bomb).
       stream.on("data", (chunk: Buffer) => {
         if (settled) return;
         received += chunk.byteLength;
@@ -175,9 +183,7 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
         chunks.push(chunk);
       });
 
-      stream.on("error", (error) => {
-        failStream(isBufferTooLargeError(error) ? "too_large" : "network_error", error);
-      });
+      stream.on("error", (error) => failStream("network_error", error));
       stream.on("close", () => {
         if (!settled) failStream("network_error", new Error("Stream closed before end"));
       });
