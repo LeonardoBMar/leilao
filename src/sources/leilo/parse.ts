@@ -90,66 +90,113 @@ function detailsOf(lot: LeiloLot): Pick<ListingDetails, "description" | "conditi
   };
 }
 
-function fromLot(lot: LeiloLot, raw: unknown, ld: LeiloVehicleLd | null, now: Date): ListingInput {
-  const vehicle = lot.veiculo;
-  const value = lot.valor;
+type LdAvailableAt = NonNullable<NonNullable<LeiloVehicleLd["offers"]>["availableAtOrFrom"]>;
+
+function locationFrom(loc: LeiloLot["localizacao"], ldAt: LdAvailableAt | null | undefined): ListingInput["location"] {
+  const local: Partial<NonNullable<LeiloLot["localizacao"]>> = loc ?? {};
+  const place: Partial<LdAvailableAt> = ldAt ?? {};
+  const address: Partial<NonNullable<LdAvailableAt["address"]>> = place.address ?? {};
+  return {
+    yardName: local.nome ?? place.name ?? null,
+    city: local.cidade ?? address.addressLocality ?? null,
+    state: normalizeState(local.estado ?? address.addressRegion),
+    address: local.endereco ?? address.streetAddress ?? null,
+  };
+}
+
+function vehicleFromLot(lot: LeiloLot, ld: LeiloVehicleLd | null): ListingInput["vehicle"] {
   const split = splitBrandModel(lot.nome);
+  const v: Partial<NonNullable<LeiloLot["veiculo"]>> = lot.veiculo ?? {};
+  const l: Partial<LeiloVehicleLd> = ld ?? {};
+  return {
+    brand: v.infocarMarca ?? split.brand,
+    model: v.infocarModelo ?? split.model,
+    fipeCode: v.infocarFipeCodigo ?? null,
+    fipeName: v.infocarFipeNome ?? null,
+    modelYear: v.anoModelo ?? toYear(l.vehicleModelDate),
+    manufactureYear: v.anoFabricacao ?? null,
+    mileageKm: v.km ?? toInt(l.mileageFromOdometer?.value),
+    // O estado abrevia ("Fle"); o JSON-LD traz o nome completo ("Flex").
+    fuel: l.fuelType ?? v.combustivel ?? null,
+    color: v.cor ?? l.color ?? null,
+    category: toListingCategory(lot.tipo ?? l.category),
+    recoveryType: v.retomada ?? null,
+    hasKey: v.possuiChave ?? null,
+  };
+}
+
+function costsFrom(rawValue: LeiloLot["valor"]): ListingInput["costs"] {
+  const v: Partial<NonNullable<LeiloLot["valor"]>> = rawValue ?? {};
+  return {
+    commissionRate: percentToBps(v.comissaoPorcentagem),
+    dispatcherFee: centsOrNull(v.despachante),
+    removalFee: centsOrNull(v.remocao),
+    storageFee: centsOrNull(v.depositoDeBens),
+    inspectionFee: centsOrNull(v.vistoria),
+    otherFees: centsOrNull(v.outros),
+  };
+}
+
+function bidsFrom(rawValue: LeiloLot["valor"]) {
+  const bidCount = rawValue?.lance?.quantidade ?? null;
+  const bid = rawValue?.lance?.valor;
+  return {
+    currentBid: bid == null || bidCount === 0 ? null : reaisToCents(bid),
+    minimumBid: centsOrNull(rawValue?.minimo),
+    bidCount,
+  };
+}
+
+function auctionFromLot(rawAuction: LeiloLot["leilao"]): ListingInput["auction"] {
+  const a: Partial<NonNullable<LeiloLot["leilao"]>> = rawAuction ?? {};
+  return {
+    externalId: a.id ?? null,
+    name: a.nome ?? null,
+    startsAt: parseIsoDate(a.data),
+  };
+}
+
+function fromLot(lot: LeiloLot, raw: unknown, ld: LeiloVehicleLd | null, now: Date): ListingInput {
   const endsAt = parseIsoDate(lot.dataFim) ?? parseIsoDate(ld?.offers?.availabilityEnds);
-  const address = ld?.offers?.availableAtOrFrom?.address;
-  const bidCount = value?.lance?.quantidade ?? null;
-  const bid = value?.lance?.valor;
+  const statusTag = lot.situacao ?? null;
 
   return {
     externalId: lot.id,
     url: leiloListingUrl(lot.id),
     lotNumber: lot.numero == null ? null : String(lot.numero),
     title: lot.nome,
-    vehicle: {
-      brand: vehicle?.infocarMarca ?? split.brand,
-      model: vehicle?.infocarModelo ?? split.model,
-      fipeCode: vehicle?.infocarFipeCodigo ?? null,
-      fipeName: vehicle?.infocarFipeNome ?? null,
-      modelYear: vehicle?.anoModelo ?? toYear(ld?.vehicleModelDate),
-      manufactureYear: vehicle?.anoFabricacao ?? null,
-      mileageKm: vehicle?.km ?? toInt(ld?.mileageFromOdometer?.value),
-      // O estado abrevia ("Fle"); o JSON-LD traz o nome completo ("Flex").
-      fuel: ld?.fuelType ?? vehicle?.combustivel ?? null,
-      color: vehicle?.cor ?? ld?.color ?? null,
-      category: toListingCategory(lot.tipo ?? ld?.category),
-      recoveryType: vehicle?.retomada ?? null,
-      hasKey: vehicle?.possuiChave ?? null,
-    },
-    auction: {
-      externalId: lot.leilao?.id ?? null,
-      name: lot.leilao?.nome ?? null,
-      startsAt: parseIsoDate(lot.leilao?.data),
-    },
+    vehicle: vehicleFromLot(lot, ld),
+    auction: auctionFromLot(lot.leilao),
     sellerName: lot.comitente?.nome ?? null,
     ...detailsOf(lot),
     startsAt: parseIsoDate(lot.dataInicio) ?? parseIsoDate(ld?.offers?.availabilityStarts),
     endsAt,
-    location: {
-      yardName: lot.localizacao?.nome ?? ld?.offers?.availableAtOrFrom?.name ?? null,
-      city: lot.localizacao?.cidade ?? address?.addressLocality ?? null,
-      state: normalizeState(lot.localizacao?.estado ?? address?.addressRegion),
-      address: lot.localizacao?.endereco ?? address?.streetAddress ?? null,
-    },
-    status: mapStatus(lot.situacao ?? null, endsAt, now),
-    sourceStatus: lot.situacao ?? null,
-    currentBid: bid == null || bidCount === 0 ? null : reaisToCents(bid),
-    minimumBid: value?.minimo == null ? null : reaisToCents(value.minimo),
-    bidCount,
-    marketValue: vehicle?.valorMercado ? reaisToCents(vehicle.valorMercado) : null,
-    costs: {
-      commissionRate: percentToBps(value?.comissaoPorcentagem),
-      dispatcherFee: centsOrNull(value?.despachante),
-      removalFee: centsOrNull(value?.remocao),
-      storageFee: centsOrNull(value?.depositoDeBens),
-      inspectionFee: centsOrNull(value?.vistoria),
-      otherFees: centsOrNull(value?.outros),
-    },
+    location: locationFrom(lot.localizacao, ld?.offers?.availableAtOrFrom),
+    status: mapStatus(statusTag, endsAt, now),
+    sourceStatus: statusTag,
+    ...bidsFrom(lot.valor),
+    marketValue: lot.veiculo?.valorMercado ? reaisToCents(lot.veiculo.valorMercado) : null,
+    costs: costsFrom(lot.valor),
     photoUrls: filterOriginUrls(lot.fotosUrls ?? ld?.image ?? [], PHOTO_ORIGIN),
     raw,
+  };
+}
+
+function vehicleFromLd(ld: LeiloVehicleLd): ListingInput["vehicle"] {
+  const split = splitBrandModel(ld.name);
+  return {
+    brand: ld.brand?.name ?? split.brand,
+    model: ld.model ?? split.model,
+    fipeCode: null,
+    fipeName: null,
+    modelYear: toYear(ld.vehicleModelDate),
+    manufactureYear: null,
+    mileageKm: toInt(ld.mileageFromOdometer?.value),
+    fuel: ld.fuelType ?? null,
+    color: ld.color ?? null,
+    category: toListingCategory(ld.category),
+    recoveryType: null,
+    hasKey: null,
   };
 }
 
@@ -157,9 +204,7 @@ function fromLot(lot: LeiloLot, raw: unknown, ld: LeiloVehicleLd | null, now: Da
 function fromLd(ld: LeiloVehicleLd, now: Date): ListingInput | null {
   const externalId = /\/lote\/([0-9a-f-]{36})/i.exec(ld.url)?.[1]?.toLowerCase();
   if (!externalId) return null;
-  const split = splitBrandModel(ld.name);
   const offers = ld.offers;
-  const address = offers?.availableAtOrFrom?.address;
   const endsAt = parseIsoDate(offers?.availabilityEnds);
   const availability = offers?.availability?.split("/").at(-1) ?? null;
   const status: ListingStatus = availability === "InStock" ? "open" : mapStatus(null, endsAt, now);
@@ -169,32 +214,14 @@ function fromLd(ld: LeiloVehicleLd, now: Date): ListingInput | null {
     url: leiloListingUrl(externalId),
     lotNumber: ld.sku == null ? null : String(ld.sku),
     title: ld.name,
-    vehicle: {
-      brand: ld.brand?.name ?? split.brand,
-      model: ld.model ?? split.model,
-      fipeCode: null,
-      fipeName: null,
-      modelYear: toYear(ld.vehicleModelDate),
-      manufactureYear: null,
-      mileageKm: toInt(ld.mileageFromOdometer?.value),
-      fuel: ld.fuelType ?? null,
-      color: ld.color ?? null,
-      category: toListingCategory(ld.category),
-      recoveryType: null,
-      hasKey: null,
-    },
+    vehicle: vehicleFromLd(ld),
     auction: { externalId: null, name: null, startsAt: null },
     sellerName: null,
     description: null,
     condition: EMPTY_CONDITION,
     startsAt: parseIsoDate(offers?.availabilityStarts),
     endsAt,
-    location: {
-      yardName: offers?.availableAtOrFrom?.name ?? null,
-      city: address?.addressLocality ?? null,
-      state: normalizeState(address?.addressRegion),
-      address: address?.streetAddress ?? null,
-    },
+    location: locationFrom(null, offers?.availableAtOrFrom),
     status,
     sourceStatus: availability === null ? null : `ld:${availability}`,
     // Sem o estado da página não dá para separar lance dado de lance inicial: não registra lance.
@@ -202,14 +229,7 @@ function fromLd(ld: LeiloVehicleLd, now: Date): ListingInput | null {
     minimumBid: null,
     bidCount: null,
     marketValue: null,
-    costs: {
-      commissionRate: null,
-      dispatcherFee: null,
-      removalFee: null,
-      storageFee: null,
-      inspectionFee: null,
-      otherFees: null,
-    },
+    costs: costsFrom(null),
     photoUrls: filterOriginUrls(ld.image ?? [], PHOTO_ORIGIN),
     raw: ld,
   };
