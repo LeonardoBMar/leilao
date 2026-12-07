@@ -73,3 +73,45 @@ export const superbidOfferSchema = z.looseObject({
   commercialCondition: z.looseObject({ auctioneerCommissionPercent: reais.nullish() }).nullish(),
 });
 export type SuperbidOffer = z.infer<typeof superbidOfferSchema>;
+
+/**
+ * Dado bruto guardado em `listings.raw`: a oferta como o site a descreve, sem quem está vencendo (só se há vencedor) e
+ * sem telefones do vendedor; placa completa, chassi e Renavam saem do título e da descrição (D-40). Valores em reais.
+ */
+export const superbidRawSchema = z.object({
+  offerId: z.string(),
+  lotNumber: z.string().nullable(),
+  /** "HONDA HR-V EX HS, 2024/2025, Placa FINAL 3 (SP),". */
+  title: z.string(),
+  /** Linhas da descrição, sem as de chassi. */
+  description: z.array(z.string()),
+  brand: z.string().nullable(),
+  model: z.string().nullable(),
+  categoryId: z.number().nullable(),
+  subcategoryId: z.number().nullable(),
+  subcategory: z.string().nullable(),
+  statusCode: z.number(),
+  removed: z.boolean(),
+  hasWinner: z.boolean(),
+  bidCount: z.number(),
+  price: z.number().nullable(),
+  initialBid: z.number().nullable(),
+  auction: z.object({
+    id: z.string(),
+    name: z.string().nullable(),
+    opensAt: z.iso.datetime().nullable(),
+    endsAt: z.iso.datetime().nullable(),
+  }),
+  endsAt: z.iso.datetime().nullable(),
+  location: z.object({ city: z.string().nullable(), state: z.string().nullable(), country: z.string().nullable() }),
+  seller: z.string().nullable(),
+  commissionPercent: z.number().nullable(),
+  fees: z.array(z.object({ name: z.string().nullable(), value: z.number() })),
+  photos: z.array(z.string()),
+});
+export type SuperbidRaw = z.infer<typeof superbidRawSchema>;
+
+export function readSuperbidRaw(raw: unknown): SuperbidRaw | null {
+  const parsed = superbidRawSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
