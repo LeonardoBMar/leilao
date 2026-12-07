@@ -266,6 +266,7 @@ export default defineConfig([
     rules: {
       "max-lines": ["error", { max: 350, skipBlankLines: true, skipComments: true }],
       complexity: ["error", 35],
+      "max-depth": ["error", 4],
     },
   },
   {
@@ -281,23 +282,24 @@ export default defineConfig([
     },
   },
   {
-    // Exceções temporárias documentadas (D-105): arquivos pré-existentes fora do escopo desta refatoração.
-    files: [
-      "src/domain/lots/notice-audit.ts",
-      "src/features/lots/components/lot-compare-matrix.tsx",
-      "src/features/post-auction/queries.ts",
-      "src/server/collector/run.ts",
-      "src/app/**/dossie/page.tsx",
-    ],
+    files: ["src/components/**/*.{ts,tsx}", "src/features/**/*.{ts,tsx}", "src/app/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}"],
     rules: {
-      "max-lines": "off",
+      "max-depth": ["error", 4],
     },
   },
   {
-    // Complexidade ciclomática pré-existente de regras extensas de edital e coalescência linear de DTOs em `fromLot`.
-    files: ["src/domain/lots/notice-audit.ts", "src/sources/leilo/parse.ts"],
+    files: ["src/app/**/*.ts"],
+    ignores: ["**/*.test.ts"],
     rules: {
-      complexity: "off",
+      complexity: ["error", 20],
+    },
+  },
+  {
+    files: ["src/app/**/*.tsx"],
+    ignores: ["**/*.test.tsx"],
+    rules: {
+      complexity: ["error", 25],
     },
   },
   globalIgnores([
