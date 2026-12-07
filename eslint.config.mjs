@@ -289,10 +289,11 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/app/**/*.ts"],
+    files: ["src/app/**/*.ts", "src/lib/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
       complexity: ["error", 20],
+      "max-depth": ["error", 4],
     },
   },
   {
