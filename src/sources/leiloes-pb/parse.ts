@@ -18,7 +18,7 @@ import {
 import { redactVehicleIds } from "../shared/redact";
 import { categoryOfVehicle } from "../shared/vehicle-category";
 import type { ListingDetails } from "../types";
-import { LEILOES_PB_CONFIG, suporteLeiloesListingUrl,type SuporteLeiloesSiteConfig } from "./discover";
+import { LEILOES_PB_CONFIG, suporteLeiloesListingUrl, type SuporteLeiloesSiteConfig } from "./discover";
 import { type LeiloesPbPageLot, leiloesPbPageLotSchema, type LeiloesPbRaw, readLeiloesPbRaw } from "./schema";
 
 export {
