@@ -112,6 +112,10 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
 
     req.on("response", (res) => {
       const status = res.statusCode ?? 0;
+      // Listener defensivo antes de qualquer `res.destroy()` antecipado evita evento `'error'` não tratado no processo.
+      res.on("error", (error) => {
+        if (!settled) finish({ ok: false, kind: "network_error", status: null, error });
+      });
 
       if (settled || signal.aborted) {
         res.destroy();
@@ -156,7 +160,7 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
 
       signal.addEventListener("abort", onAbort, { once: true });
 
-      // `.pipe()` não propaga `'error'`/`'close'` de `res` para o descompressor, e respostas chunked comprimidas
+      // `.pipe()` não propaga `'close'` de `res` para o descompressor, e respostas chunked comprimidas
       // com saída zero precisam ter os bytes brutos limitados diretamente em `res`.
       if (stream !== res) {
         res.on("data", (chunk: Buffer) => {
@@ -166,10 +170,10 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
             failStream("too_large", new Error("Compressed response exceeds limit"));
           }
         });
-        res.on("error", (error) => failStream("network_error", error));
         res.on("close", () => {
           if (!settled && !res.complete) failStream("network_error", new Error("Response closed before end"));
         });
+        stream.on("error", (error) => failStream("network_error", error));
       }
 
       // Teto de bytes descomprimidos aplicado a cada chunk emitido pelo descompressor (evita zip/brotli bomb).
@@ -183,7 +187,6 @@ export function pinnedRequest(target: ResolvedPublicUrl, options: PinnedRequestO
         chunks.push(chunk);
       });
 
-      stream.on("error", (error) => failStream("network_error", error));
       stream.on("close", () => {
         if (!settled) failStream("network_error", new Error("Stream closed before end"));
       });
