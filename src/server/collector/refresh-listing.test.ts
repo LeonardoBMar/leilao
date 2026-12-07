@@ -84,7 +84,7 @@ describe("refreshTrackedListingForOwner", () => {
     expect(updateManyMock).not.toHaveBeenCalled();
   });
 
-  it("sincroniza o lote do chamador em cooldown ou já finalizado sem fazer HTTP quando outro usuário já atualizou o catálogo", async () => {
+  it("sincroniza o lote do chamador em cooldown quando outro usuário já persistiu o catálogo (lastSeenAt >= lastCheckedAt)", async () => {
     const RECENT_CHECK = new Date("2026-11-28T14:59:30Z");
     findFirstMock.mockResolvedValue({
       id: "lot-b",
@@ -94,6 +94,7 @@ describe("refreshTrackedListingForOwner", () => {
         externalId: "123",
         status: "open",
         currentBidCents: 2_500_000,
+        lastSeenAt: RECENT_CHECK,
         lastCheckedAt: RECENT_CHECK,
         raw: {},
         source: { active: true },
@@ -107,6 +108,56 @@ describe("refreshTrackedListingForOwner", () => {
       value: { currentBid: 2_500_000, status: "open", checkedAt: RECENT_CHECK, lotsUpdated: 1 },
     });
     expect(syncTrackedLotsMock).toHaveBeenCalledWith(new Date(0), { listingId: "lst-1", ownerId: "owner-b" });
+    expect(fetchListingMock).not.toHaveBeenCalled();
+    expect(updateManyMock).not.toHaveBeenCalled();
+  });
+
+  it("não sincroniza dados antigos durante fetch em voo de outro usuário (lastSeenAt < lastCheckedAt)", async () => {
+    const IN_FLIGHT_CLAIM = new Date("2026-11-28T14:59:59Z");
+    findFirstMock.mockResolvedValue({
+      id: "lot-b",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "open",
+        currentBidCents: 1_000_000,
+        lastSeenAt: OLD_CHECK,
+        lastCheckedAt: IN_FLIGHT_CLAIM,
+        raw: {},
+        source: { active: true },
+      },
+    });
+
+    const outcome = await refreshTrackedListingForOwner("lot-b", "owner-b2", NOW);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error.code).toBe("cooldown");
+    expect(syncTrackedLotsMock).not.toHaveBeenCalled();
+  });
+
+  it("registra resultado pendente sem HTTP quando anúncio já finalizado ainda não gerou resultado para o chamador", async () => {
+    findFirstMock.mockResolvedValue({
+      id: "lot-c",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "sold",
+        currentBidCents: 2_000_000,
+        lastCheckedAt: OLD_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    syncTrackedLotsMock.mockResolvedValue(0);
+    recordTrackedResultsMock.mockResolvedValue({ recorded: 1, failures: [] });
+
+    const outcome = await refreshTrackedListingForOwner("lot-c", "owner-c", NOW);
+    expect(outcome).toEqual({
+      ok: true,
+      value: { currentBid: 2_000_000, status: "sold", checkedAt: OLD_CHECK, lotsUpdated: 0 },
+    });
+    expect(recordTrackedResultsMock).toHaveBeenCalledWith(NOW, { listingId: "lst-1", ownerId: "owner-c" });
     expect(fetchListingMock).not.toHaveBeenCalled();
     expect(updateManyMock).not.toHaveBeenCalled();
   });
@@ -148,12 +199,12 @@ describe("refreshTrackedListingForOwner", () => {
     fetchListingMock.mockResolvedValue({ ok: false, gone: true, error: "404" });
     markGoneMock.mockResolvedValue(false);
 
-    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-4", NOW);
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-4", NOW, () => NOW.getTime());
     expect(outcome).toEqual({ ok: false, error: { code: "fetch_failed", detail: "404" } });
-    expect(recordCheckFailureMock).toHaveBeenCalledWith("leilo", "123", NOW);
+    expect(recordCheckFailureMock).toHaveBeenCalledWith("leilo", "123", new Date(NOW.getTime() + 1));
   });
 
-  it("retorna status gone quando markGone=true", async () => {
+  it("retorna status gone quando markGone=true com timestamp posterior ao claim", async () => {
     findFirstMock.mockResolvedValue({
       id: "lot-1",
       listing: {
@@ -161,6 +212,7 @@ describe("refreshTrackedListingForOwner", () => {
         sourceId: "leilo",
         externalId: "123",
         status: "open",
+        lastSeenAt: OLD_CHECK,
         lastCheckedAt: OLD_CHECK,
         raw: {},
         source: { active: true },
@@ -170,12 +222,13 @@ describe("refreshTrackedListingForOwner", () => {
     fetchListingMock.mockResolvedValue({ ok: false, gone: true, redirected: true, error: "301" });
     markGoneMock.mockResolvedValue(true);
 
-    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-5", NOW);
+    const persistedAt = new Date(NOW.getTime() + 1);
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-5", NOW, () => NOW.getTime());
     expect(outcome).toEqual({
       ok: true,
-      value: { currentBid: null, status: "gone", checkedAt: NOW, lotsUpdated: 0 },
+      value: { currentBid: null, status: "gone", checkedAt: persistedAt, lotsUpdated: 0 },
     });
-    expect(recordTrackedResultsMock).toHaveBeenCalledWith(NOW, { listingId: "lst-1", ownerId: "owner-5" });
+    expect(recordTrackedResultsMock).toHaveBeenCalledWith(persistedAt, { listingId: "lst-1", ownerId: "owner-5" });
   });
 
   it("reverte lastCheckedAt quando adapter.fetchListing lança exceção", async () => {
@@ -186,6 +239,7 @@ describe("refreshTrackedListingForOwner", () => {
         sourceId: "leilo",
         externalId: "123",
         status: "open",
+        lastSeenAt: OLD_CHECK,
         lastCheckedAt: OLD_CHECK,
         raw: {},
         source: { active: true },
@@ -194,11 +248,86 @@ describe("refreshTrackedListingForOwner", () => {
     updateManyMock.mockResolvedValue({ count: 1 });
     fetchListingMock.mockRejectedValue(new Error("ECONNRESET"));
 
-    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-6", NOW);
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-6", NOW, () => NOW.getTime());
     expect(outcome).toEqual({ ok: false, error: { code: "fetch_failed", detail: "ECONNRESET" } });
     expect(updateManyMock).toHaveBeenLastCalledWith({
       where: { id: "lst-1", lastCheckedAt: NOW },
       data: { lastCheckedAt: OLD_CHECK },
     });
+  });
+
+  it("não reverte lastCheckedAt quando syncTrackedLots falha após saveListing já ter persistido", async () => {
+    findFirstMock.mockResolvedValue({
+      id: "lot-1",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "open",
+        lastSeenAt: OLD_CHECK,
+        lastCheckedAt: OLD_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    updateManyMock.mockResolvedValue({ count: 1 });
+    fetchListingMock.mockResolvedValue({
+      ok: true,
+      value: {
+        externalId: "123",
+        url: "https://leilo.com.br/lote/123",
+        lotNumber: "123",
+        title: "Honda Fit 2020",
+        status: "open",
+        currentBid: 2_500_000,
+        minimumBid: 2_000_000,
+        marketValue: null,
+        bidCount: 3,
+        endsAt: null,
+        startsAt: null,
+        sellerName: null,
+        location: { city: "São Paulo", state: "SP", address: null, yardName: null },
+        vehicle: {
+          brand: "HONDA",
+          model: "FIT",
+          fipeCode: null,
+          fipeName: null,
+          manufactureYear: 2020,
+          modelYear: 2020,
+          mileageKm: null,
+          fuel: null,
+          color: null,
+          category: "Carros",
+          recoveryType: null,
+          hasKey: null,
+        },
+        condition: { damageLevel: null, flags: [], inspectionResult: null, inspectionNotes: null },
+        costs: {
+          commissionRate: 500,
+          dispatcherFee: null,
+          removalFee: null,
+          storageFee: null,
+          inspectionFee: null,
+          otherFees: null,
+        },
+        auction: { externalId: null, name: null, startsAt: null },
+        sourceStatus: null,
+        description: null,
+        photoUrls: [],
+        raw: {},
+      },
+    });
+    saveListingMock.mockResolvedValue(undefined);
+    syncTrackedLotsMock.mockRejectedValue(new Error("DB timeout"));
+
+    const outcome = await refreshTrackedListingForOwner("lot-1", "owner-7", NOW, () => NOW.getTime());
+    expect(outcome).toEqual({ ok: false, error: { code: "fetch_failed", detail: "DB timeout" } });
+    expect(saveListingMock).toHaveBeenCalledWith(
+      "leilo",
+      expect.objectContaining({ externalId: "123" }),
+      expect.objectContaining({ now: new Date(NOW.getTime() + 1) }),
+    );
+    // Apenas o claim inicial foi chamado; nenhum rollback sobrescreveu o anúncio persistido.
+    expect(updateManyMock).toHaveBeenCalledTimes(1);
   });
 });

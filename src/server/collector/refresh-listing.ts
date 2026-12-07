@@ -74,6 +74,7 @@ export async function refreshTrackedListingForOwner(
           externalId: true,
           status: true,
           currentBidCents: true,
+          lastSeenAt: true,
           lastCheckedAt: true,
           raw: true,
           source: { select: { active: true } },
@@ -105,18 +106,20 @@ export async function refreshTrackedListingForOwner(
 
   const cooldown = checkRefreshCooldown(lot.listing.lastCheckedAt, now);
   if (!cooldown.allowed) {
-    // Se outro usuário atualizou o catálogo dentro do cooldown, sincroniza o lote do chamador sem refazer HTTP.
-    const lotsUpdated = await syncTrackedLots(new Date(0), ownerScope);
-    if (lotsUpdated > 0) {
-      return {
-        ok: true,
-        value: {
-          currentBid: lot.listing.currentBidCents !== null ? cents(lot.listing.currentBidCents) : null,
-          status: lot.listing.status,
-          checkedAt: lot.listing.lastCheckedAt,
-          lotsUpdated,
-        },
-      };
+    // Só sincroniza localmente quando `lastSeenAt >= lastCheckedAt` (dados realmente persistidos, não um claim em voo).
+    if (lot.listing.lastSeenAt.getTime() >= lot.listing.lastCheckedAt.getTime()) {
+      const lotsUpdated = await syncTrackedLots(new Date(0), ownerScope);
+      if (lotsUpdated > 0) {
+        return {
+          ok: true,
+          value: {
+            currentBid: lot.listing.currentBidCents !== null ? cents(lot.listing.currentBidCents) : null,
+            status: lot.listing.status,
+            checkedAt: lot.listing.lastCheckedAt,
+            lotsUpdated,
+          },
+        };
+      }
     }
     return { ok: false, error: { code: "cooldown", message: formatRefreshCooldownMessage(cooldown) } };
   }
@@ -142,33 +145,36 @@ export async function refreshTrackedListingForOwner(
   }
 
   let listingPersisted = false;
+  const fetchStartedMs = clock();
   try {
     const http = createPoliteFetcher({
       timeoutMs: ON_DEMAND_TIMEOUT_MS,
       maxAttempts: 2,
       now: clock,
-      deadline: clock() + ON_DEMAND_DEADLINE_MS,
+      deadline: fetchStartedMs + ON_DEMAND_DEADLINE_MS,
     });
 
     const stored = adapter.usesStoredRaw ? lot.listing.raw : undefined;
     const fetched = await adapter.fetchListing(http, lot.listing.externalId, now, stored);
+    // Garante timestamp estritamente posterior ao claim pré-fetch para que `shouldSyncBid` enxergue a persistência.
+    const persistedAt = new Date(now.getTime() + Math.max(1, clock() - fetchStartedMs));
 
     if (!fetched.ok) {
       if (fetched.gone) {
         const marked = await markGone(
           lot.listing.sourceId,
           lot.listing.externalId,
-          now,
+          persistedAt,
           null,
           fetched.redirected ?? false,
         );
         if (marked) {
           listingPersisted = true;
-          await recordTrackedResults(now, { listingId: lot.listing.id, ownerId });
-          return { ok: true, value: { currentBid: null, status: "gone", checkedAt: now, lotsUpdated: 0 } };
+          await recordTrackedResults(persistedAt, ownerScope);
+          return { ok: true, value: { currentBid: null, status: "gone", checkedAt: persistedAt, lotsUpdated: 0 } };
         }
       }
-      await recordCheckFailure(lot.listing.sourceId, lot.listing.externalId, now);
+      await recordCheckFailure(lot.listing.sourceId, lot.listing.externalId, persistedAt);
       return { ok: false, error: { code: "fetch_failed", detail: fetched.error } };
     }
 
@@ -178,7 +184,7 @@ export async function refreshTrackedListingForOwner(
       url: expectedUrl,
     });
     if (problems.length > 0) {
-      await recordCheckFailure(lot.listing.sourceId, lot.listing.externalId, now);
+      await recordCheckFailure(lot.listing.sourceId, lot.listing.externalId, persistedAt);
       return { ok: false, error: { code: "fetch_failed", detail: problems.join("; ") } };
     }
 
@@ -186,18 +192,17 @@ export async function refreshTrackedListingForOwner(
       singlePlaceLookup(fetched.value.location.city, fetched.value.location.state),
       loadActiveRegions(),
     ]);
-    await saveListing(lot.listing.sourceId, fetched.value, { now, place, regions });
+    await saveListing(lot.listing.sourceId, fetched.value, { now: persistedAt, place, regions });
     listingPersisted = true;
-    const scope = { listingId: lot.listing.id, ownerId };
-    const lotsUpdated = await syncTrackedLots(now, scope);
-    await recordTrackedResults(now, scope);
+    const lotsUpdated = await syncTrackedLots(persistedAt, ownerScope);
+    await recordTrackedResults(persistedAt, ownerScope);
 
     return {
       ok: true,
       value: {
         currentBid: fetched.value.currentBid !== null ? cents(fetched.value.currentBid) : null,
         status: fetched.value.status,
-        checkedAt: now,
+        checkedAt: persistedAt,
         lotsUpdated,
       },
     };
