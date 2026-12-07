@@ -16,17 +16,14 @@ describe("splitDetranVehicle", () => {
     expect(splitDetranVehicle("JTA-SUZUKI/GSR150I")).toEqual({ brand: "SUZUKI", model: "GSR150I" });
   });
 
-  it("expande abreviações conhecidas de marca", () => {
+  it("expande abreviações conhecidas de marca incluindo M. BENZ e LR", () => {
     expect(splitDetranVehicle("CHEV/ONIX LT")).toEqual({ brand: "CHEVROLET", model: "ONIX LT" });
     expect(splitDetranVehicle("MMC/L200 TRITON")).toEqual({ brand: "MITSUBISHI", model: "L200 TRITON" });
     expect(splitDetranVehicle("M.BENZ/AXOR 2544")).toEqual({ brand: "MERCEDES-BENZ", model: "AXOR 2544" });
+    expect(splitDetranVehicle("M. BENZ/LK 1513")).toEqual({ brand: "MERCEDES-BENZ", model: "LK 1513" });
     expect(splitDetranVehicle("MBENZ/ATEGO 1419")).toEqual({ brand: "MERCEDES-BENZ", model: "ATEGO 1419" });
     expect(splitDetranVehicle("M BENZ/OF 1721")).toEqual({ brand: "MERCEDES-BENZ", model: "OF 1721" });
-  });
-
-  it("registra o comportamento atual de M. BENZ e LR antes da unificação", () => {
-    expect(splitDetranVehicle("M. BENZ/LK 1513")).toEqual({ brand: "M. BENZ", model: "LK 1513" });
-    expect(splitDetranVehicle("LR/EVOQUE")).toEqual({ brand: "LR", model: "EVOQUE" });
+    expect(splitDetranVehicle("LR/EVOQUE")).toEqual({ brand: "LAND ROVER", model: "EVOQUE" });
   });
 
   it("trata entradas nulas, vazias ou sem barra", () => {

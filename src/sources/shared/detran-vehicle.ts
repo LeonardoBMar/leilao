@@ -8,12 +8,14 @@ import { nonEmpty } from "./extract";
  * Nesses casos a marca é a primeira palavra depois da barra.
  */
 const PREFIXES = new Set(["I", "IMP", "JTA", "Y"]);
-const BRAND_NAMES: Readonly<Record<string, string>> = {
+export const DETRAN_BRAND_NAMES: Readonly<Record<string, string>> = {
   CHEV: "CHEVROLET",
   MMC: "MITSUBISHI",
+  "M. BENZ": "MERCEDES-BENZ",
   "M.BENZ": "MERCEDES-BENZ",
   MBENZ: "MERCEDES-BENZ",
   "M BENZ": "MERCEDES-BENZ",
+  LR: "LAND ROVER",
 };
 
 /** "VW/GOL 1.6" → VW + GOL 1.6; "I/FIAT SIENA" → FIAT + SIENA; "JTA-SUZUKI/GSR150I" → SUZUKI + GSR150I. */
@@ -26,13 +28,14 @@ export function splitDetranVehicle(text: string | null): { brand: string | null;
   const rest = clean.slice(slash + 1).trim();
   if (PREFIXES.has(prefix)) {
     const [first = "", ...others] = rest.split(" ");
-    return { brand: brandName(first), model: nonEmpty(others.join(" ")) };
+    return { brand: normalizeDetranBrandName(first), model: nonEmpty(others.join(" ")) };
   }
   const dashed = prefix.split("-");
   const brand = dashed.length > 1 && PREFIXES.has(dashed[0] ?? "") ? dashed.slice(1).join("-") : prefix;
-  return { brand: brandName(brand), model: nonEmpty(rest) };
+  return { brand: normalizeDetranBrandName(brand), model: nonEmpty(rest) };
 }
 
-function brandName(brand: string): string | null {
-  return nonEmpty(BRAND_NAMES[brand] ?? brand);
+/** Normaliza abreviações de montadoras comuns em registros do Detran e leiloeiros. */
+export function normalizeDetranBrandName(brand: string): string | null {
+  return nonEmpty(DETRAN_BRAND_NAMES[brand] ?? brand);
 }
