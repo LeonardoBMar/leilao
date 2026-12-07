@@ -259,6 +259,47 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Guardas de coesão por camada (D-105): impedem novo acúmulo de heurísticas e I/O em arquivos monolíticos.
+    files: ["src/domain/**/*.{ts,tsx}", "src/sources/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}"],
+    rules: {
+      "max-lines": ["error", { max: 350, skipBlankLines: true, skipComments: true }],
+      complexity: ["error", 35],
+    },
+  },
+  {
+    files: [
+      "src/components/**/*.{ts,tsx}",
+      "src/features/**/*.{ts,tsx}",
+      "src/server/**/*.{ts,tsx}",
+      "src/app/**/*.{ts,tsx}",
+    ],
+    ignores: ["**/*.test.{ts,tsx}"],
+    rules: {
+      "max-lines": ["error", { max: 400, skipBlankLines: true, skipComments: true }],
+    },
+  },
+  {
+    // Exceções temporárias documentadas (D-105): arquivos pré-existentes fora do escopo desta refatoração.
+    files: [
+      "src/domain/lots/notice-audit.ts",
+      "src/features/lots/components/lot-compare-matrix.tsx",
+      "src/features/post-auction/queries.ts",
+      "src/server/collector/run.ts",
+      "src/app/**/dossie/page.tsx",
+    ],
+    rules: {
+      "max-lines": "off",
+    },
+  },
+  {
+    // Complexidade ciclomática pré-existente de regras extensas de edital e coalescência linear de DTOs em `fromLot`.
+    files: ["src/domain/lots/notice-audit.ts", "src/sources/leilo/parse.ts"],
+    rules: {
+      complexity: "off",
+    },
+  },
   globalIgnores([
     ".next/**",
     "out/**",
