@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui";
 
@@ -11,10 +11,25 @@ import {
   setGuideDialogOpen,
   subscribeGuideDialog,
 } from "./guide-dialog-store";
+import { isEditableTarget } from "./keyboard";
 
 /** Diálogo global "Guia rápido e atalhos", acessível pelo menu da conta, pelo ⌘K ou pela tecla `?`. */
 export function GlobalGuideDialog() {
   const open = useSyncExternalStore(subscribeGuideDialog, getGuideDialogSnapshot, getGuideDialogServerSnapshot);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (isEditableTarget(event.target)) return;
+      const isAltGr = event.getModifierState("AltGraph");
+      if (!event.metaKey && ((!event.altKey && !event.ctrlKey) || isAltGr) && event.key === "?") {
+        if (document.querySelector('[role="dialog"]')) return;
+        event.preventDefault();
+        setGuideDialogOpen(true);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   return (
     <Dialog open={open} onOpenChange={setGuideDialogOpen}>
