@@ -488,4 +488,116 @@ describe("createPoliteFetcher", () => {
     });
     expect(calls).toBe(1);
   });
+
+  it("bloqueia redirecionamentos para faixas privadas IPv4, IPv6, link-local e IPv4-mapeado sem nova tentativa", async () => {
+    const blockedTargets = [
+      "http://10.0.0.1/admin",
+      "http://172.16.0.10/meta",
+      "http://192.168.1.1/router",
+      "http://127.0.0.1/local",
+      "http://169.254.169.254/latest",
+      "http://[::1]/local",
+      "http://[fe80::1]/link",
+      "http://[::ffff:10.0.0.1]/mapped",
+    ];
+    for (const target of blockedTargets) {
+      const clock = fakeClock();
+      const { impl, calls } = fakeFetch([new Response("", { status: 302, headers: { location: target } })]);
+      const fetcher = createPoliteFetcher({
+        fetchImpl: impl,
+        sleep: clock.sleep,
+        now: clock.now,
+        minIntervalMs: 0,
+        maxAttempts: 3,
+      });
+
+      expect(await fetcher.get("https://fonte/origem"), target).toEqual({
+        ok: false,
+        status: null,
+        error: "redirecionamento bloqueado pela política do coletor",
+      });
+      expect(calls).toHaveLength(1);
+      expect(fetcher.requests).toBe(1);
+      expect(clock.waits).toEqual([]);
+    }
+  });
+
+  it("interrompe loop de redirecionamentos acima do limite e trata Location ausente ou esquema invalido", async () => {
+    const loopResponses = [
+      new Response("", { status: 302, headers: { location: "https://fonte/b" } }),
+      new Response("", { status: 302, headers: { location: "https://fonte/a" } }),
+      new Response("", { status: 302, headers: { location: "https://fonte/b" } }),
+      new Response("", { status: 302, headers: { location: "https://fonte/a" } }),
+      new Response("", { status: 302, headers: { location: "https://fonte/b" } }),
+      new Response("", { status: 302, headers: { location: "https://fonte/a" } }),
+    ];
+    const loopClock = fakeClock();
+    const loopFetch = fakeFetch(loopResponses);
+    const loopFetcher = createPoliteFetcher({
+      fetchImpl: loopFetch.impl,
+      sleep: loopClock.sleep,
+      now: loopClock.now,
+      minIntervalMs: 0,
+      maxAttempts: 3,
+    });
+
+    expect(await loopFetcher.get("https://fonte/a")).toEqual({
+      ok: false,
+      status: 302,
+      error: "redirecionamentos em excesso",
+    });
+    expect(loopFetch.calls).toHaveLength(6);
+    expect(loopFetcher.requests).toBe(1);
+    expect(loopClock.waits).toEqual([]);
+
+    const edgeClock = fakeClock();
+    const edgeFetch = fakeFetch([
+      new Response("", { status: 302 }),
+      new Response("", { status: 302, headers: { location: "http://[::invalid" } }),
+    ]);
+    const edgeFetcher = createPoliteFetcher({
+      fetchImpl: edgeFetch.impl,
+      sleep: edgeClock.sleep,
+      now: edgeClock.now,
+      minIntervalMs: 0,
+      maxAttempts: 1,
+    });
+
+    expect(await edgeFetcher.get("https://fonte/sem-location")).toEqual({
+      ok: false,
+      status: 302,
+      error: "HTTP 302",
+    });
+    expect(await edgeFetcher.get("https://fonte/location-invalida")).toEqual({
+      ok: false,
+      status: null,
+      error: "redirecionamento bloqueado pela política do coletor",
+    });
+  });
+
+  it("converte POST em GET em 301/302/303 e preserva POST com corpo em 307/308", async () => {
+    const clock = fakeClock();
+    const { impl, calls } = fakeFetch([
+      new Response("", { status: 303, headers: { location: "https://fonte/resultado" } }),
+      new Response("ok-get"),
+      new Response("", { status: 307, headers: { location: "https://fonte/destino-post" } }),
+      new Response("ok-post"),
+    ]);
+    const fetcher = createPoliteFetcher({
+      fetchImpl: impl,
+      sleep: clock.sleep,
+      now: clock.now,
+      minIntervalMs: 0,
+    });
+
+    expect(await fetcher.post("https://fonte/busca", { q: "civic" })).toEqual({ ok: true, text: "ok-get" });
+    expect(await fetcher.post("https://fonte/busca", { q: "corolla" })).toEqual({ ok: true, text: "ok-post" });
+
+    expect(calls.map(({ url, method, body }) => [url, method, body])).toEqual([
+      ["https://fonte/busca", "POST", "q=civic"],
+      ["https://fonte/resultado", "GET", null],
+      ["https://fonte/busca", "POST", "q=corolla"],
+      ["https://fonte/destino-post", "POST", "q=corolla"],
+    ]);
+  });
 });
