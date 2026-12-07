@@ -114,6 +114,61 @@ export const distanceLabel = (radiusKm: number | null) =>
 /** Filtro ativo como chip: o texto e os filtros sem ele (o "×"). */
 export type ActiveFilter = { id: string; label: string; without: ListingFilters };
 
+type AddChip = (id: string, label: string | null, without: ListingFilters) => void;
+
+function addMultiChips<T extends string>(
+  items: readonly T[],
+  prefix: string,
+  labelFor: (item: T) => string,
+  without: (item: T) => ListingFilters,
+  add: AddChip,
+): void {
+  for (const item of items) {
+    add(`${prefix}-${item}`, labelFor(item), without(item));
+  }
+}
+
+function addCategoryChip(
+  categories: ListingCriteria["categories"],
+  withCriteria: (patch: Partial<ListingCriteria>) => ListingFilters,
+  add: AddChip,
+): void {
+  if (categories === null) {
+    add("categoria", "Todas as categorias", withCriteria({ categories: DEFAULT_CATEGORIES }));
+    return;
+  }
+  if (!sameItems(categories, DEFAULT_CATEGORIES)) {
+    add(
+      "categoria",
+      categories.map((key) => CATEGORY_LABELS[key]).join(", "),
+      withCriteria({ categories: DEFAULT_CATEGORIES }),
+    );
+  }
+}
+
+function addListingStateChips(
+  filters: ListingFilters,
+  withFilters: (patch: Partial<ListingFilters>) => ListingFilters,
+  add: AddChip,
+): void {
+  add(
+    "encerra",
+    filters.endsWithin === null ? null : `Encerra em ${ENDS_WITHIN_LABELS[filters.endsWithin]}`,
+    withFilters({ endsWithin: null }),
+  );
+  add(
+    "lances",
+    filters.bids === null ? null : filters.bids === "com" ? "Com lances" : "Sem lances",
+    withFilters({ bids: null }),
+  );
+  add("novos", filters.newOnly ? "Novos (24 h)" : null, withFilters({ newOnly: false }));
+  add(
+    "analisados",
+    filters.analyzed === null ? null : filters.analyzed === "so" ? "Só já analisados" : "Sem os já analisados",
+    withFilters({ analyzed: null }),
+  );
+}
+
 /**
  * Filtros ativos, na ordem da barra. Padrões (distância de 150 km, veículos, abertos, ordem) não viram chip:
  * a distância e a categoria aparecem nos próprios controles. `sourceNames` dá o nome das fontes.
@@ -131,13 +186,12 @@ export function activeFilters(
   });
   const withFilters = (patch: Partial<ListingFilters>): ListingFilters => ({ ...filters, ...patch, page: 1 });
   const chips: ActiveFilter[] = [];
-  const add = (id: string, label: string | null, without: ListingFilters) => {
+  const add: AddChip = (id, label, without) => {
     if (label !== null) chips.push({ id, label, without });
   };
 
   add("busca", criteria.search ? `“${criteria.search}”` : null, withCriteria({ search: null }));
-  const price = priceRangeLabel(criteria);
-  add("preco", price, withCriteria({ minPrice: null, maxPrice: null }));
+  add("preco", priceRangeLabel(criteria), withCriteria({ minPrice: null, maxPrice: null }));
   add(
     "mercado",
     criteria.maxMarketPct === null ? null : `Até ${criteria.maxMarketPct}% do mercado`,
@@ -150,66 +204,47 @@ export function activeFilters(
     criteria.radiusKm === defaultRadiusKm ? null : distanceLabel(criteria.radiusKm),
     withCriteria({ radiusKm: defaultRadiusKm }),
   );
-  if (criteria.categories === null) {
-    add("categoria", "Todas as categorias", withCriteria({ categories: DEFAULT_CATEGORIES }));
-  } else if (!sameItems(criteria.categories, DEFAULT_CATEGORIES)) {
-    add(
-      "categoria",
-      criteria.categories.map((key) => CATEGORY_LABELS[key]).join(", "),
-      withCriteria({ categories: DEFAULT_CATEGORIES }),
-    );
-  }
+  addCategoryChip(criteria.categories, withCriteria, add);
   add(
     "km",
     criteria.maxMileageKm === null ? null : `Até ${formatKm(criteria.maxMileageKm)}`,
     withCriteria({ maxMileageKm: null }),
   );
-  for (const fuel of criteria.fuels) {
-    add(`combustivel-${fuel}`, FUEL_LABELS[fuel], withCriteria({ fuels: criteria.fuels.filter((f) => f !== fuel) }));
-  }
+  addMultiChips(
+    criteria.fuels,
+    "combustivel",
+    (fuel) => FUEL_LABELS[fuel],
+    (fuel) => withCriteria({ fuels: criteria.fuels.filter((f) => f !== fuel) }),
+    add,
+  );
   add("chave", criteria.keyOnly ? "Só com chave" : null, withCriteria({ keyOnly: false }));
   add(
     "condicao",
     criteria.condition === DEFAULT_CONDITION ? null : capitalize(CONDITION_PHRASES[criteria.condition]),
     withCriteria({ condition: DEFAULT_CONDITION }),
   );
-  for (const key of criteria.hide) {
-    add(
-      `ocultar-${key}`,
-      `Sem ${HIDE_LABELS[key].toLowerCase()}`,
-      withCriteria({ hide: criteria.hide.filter((item) => item !== key) }),
-    );
-  }
-  for (const source of criteria.sources) {
-    add(
-      `fonte-${source}`,
-      sourceNames[source] ?? source,
-      withCriteria({ sources: criteria.sources.filter((item) => item !== source) }),
-    );
-  }
-  for (const origin of criteria.origins) {
-    add(
-      `origem-${origin}`,
-      `Origem: ${ORIGIN_LABELS[origin].toLowerCase()}`,
-      withCriteria({ origins: criteria.origins.filter((item) => item !== origin) }),
-    );
-  }
-  add(
-    "encerra",
-    filters.endsWithin === null ? null : `Encerra em ${ENDS_WITHIN_LABELS[filters.endsWithin]}`,
-    withFilters({ endsWithin: null }),
+  addMultiChips(
+    criteria.hide,
+    "ocultar",
+    (key) => `Sem ${HIDE_LABELS[key].toLowerCase()}`,
+    (key) => withCriteria({ hide: criteria.hide.filter((item) => item !== key) }),
+    add,
   );
-  add(
-    "lances",
-    filters.bids === null ? null : filters.bids === "com" ? "Com lances" : "Sem lances",
-    withFilters({ bids: null }),
+  addMultiChips(
+    criteria.sources,
+    "fonte",
+    (source) => sourceNames[source] ?? source,
+    (source) => withCriteria({ sources: criteria.sources.filter((item) => item !== source) }),
+    add,
   );
-  add("novos", filters.newOnly ? "Novos (24 h)" : null, withFilters({ newOnly: false }));
-  add(
-    "analisados",
-    filters.analyzed === null ? null : filters.analyzed === "so" ? "Só já analisados" : "Sem os já analisados",
-    withFilters({ analyzed: null }),
+  addMultiChips(
+    criteria.origins,
+    "origem",
+    (origin) => `Origem: ${ORIGIN_LABELS[origin].toLowerCase()}`,
+    (origin) => withCriteria({ origins: criteria.origins.filter((item) => item !== origin) }),
+    add,
   );
+  addListingStateChips(filters, withFilters, add);
   return chips;
 }
 
