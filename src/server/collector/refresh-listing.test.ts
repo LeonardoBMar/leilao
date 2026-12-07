@@ -63,7 +63,9 @@ describe("refreshTrackedListingForOwner", () => {
     expect(outcome).toEqual({ ok: false, error: { code: "not_found" } });
   });
 
-  it("bloqueia anúncios já com desfecho definitivo", async () => {
+  it("bloqueia anúncios já com desfecho definitivo quando o lote já está sincronizado", async () => {
+    syncTrackedLotsMock.mockResolvedValue(0);
+    recordTrackedResultsMock.mockResolvedValue({ recorded: 0, failures: [] });
     findFirstMock.mockResolvedValue({
       id: "lot-1",
       listing: {
@@ -71,6 +73,7 @@ describe("refreshTrackedListingForOwner", () => {
         sourceId: "leilo",
         externalId: "123",
         status: "sold",
+        currentBidCents: 2_000_000,
         lastCheckedAt: OLD_CHECK,
         raw: {},
         source: { active: true },
@@ -78,6 +81,33 @@ describe("refreshTrackedListingForOwner", () => {
     });
     const outcome = await refreshTrackedListingForOwner("lot-1", "owner-2", NOW);
     expect(outcome).toEqual({ ok: false, error: { code: "already_finalized" } });
+    expect(updateManyMock).not.toHaveBeenCalled();
+  });
+
+  it("sincroniza o lote do chamador em cooldown ou já finalizado sem fazer HTTP quando outro usuário já atualizou o catálogo", async () => {
+    const RECENT_CHECK = new Date("2026-11-28T14:59:30Z");
+    findFirstMock.mockResolvedValue({
+      id: "lot-b",
+      listing: {
+        id: "lst-1",
+        sourceId: "leilo",
+        externalId: "123",
+        status: "open",
+        currentBidCents: 2_500_000,
+        lastCheckedAt: RECENT_CHECK,
+        raw: {},
+        source: { active: true },
+      },
+    });
+    syncTrackedLotsMock.mockResolvedValue(1);
+
+    const outcome = await refreshTrackedListingForOwner("lot-b", "owner-b", NOW);
+    expect(outcome).toEqual({
+      ok: true,
+      value: { currentBid: 2_500_000, status: "open", checkedAt: RECENT_CHECK, lotsUpdated: 1 },
+    });
+    expect(syncTrackedLotsMock).toHaveBeenCalledWith(new Date(0), { listingId: "lst-1", ownerId: "owner-b" });
+    expect(fetchListingMock).not.toHaveBeenCalled();
     expect(updateManyMock).not.toHaveBeenCalled();
   });
 

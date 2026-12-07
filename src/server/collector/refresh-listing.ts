@@ -73,6 +73,7 @@ export async function refreshTrackedListingForOwner(
           sourceId: true,
           externalId: true,
           status: true,
+          currentBidCents: true,
           lastCheckedAt: true,
           raw: true,
           source: { select: { active: true } },
@@ -82,11 +83,41 @@ export async function refreshTrackedListingForOwner(
   });
   if (!lot) return { ok: false, error: { code: "not_found" } };
   if (!lot.listing) return { ok: false, error: { code: "no_listing" } };
-  if (isFinalStatus(lot.listing.status)) return { ok: false, error: { code: "already_finalized" } };
+  const ownerScope = { listingId: lot.listing.id, ownerId };
+  if (isFinalStatus(lot.listing.status)) {
+    // Em ambiente multi-usuário, outro dono pode ter finalizado o anúncio no catálogo global: sincroniza este lote sem HTTP.
+    const lotsUpdated = await syncTrackedLots(new Date(0), ownerScope);
+    const { recorded } = await recordTrackedResults(now, ownerScope);
+    if (lotsUpdated > 0 || recorded > 0) {
+      return {
+        ok: true,
+        value: {
+          currentBid: lot.listing.currentBidCents !== null ? cents(lot.listing.currentBidCents) : null,
+          status: lot.listing.status,
+          checkedAt: lot.listing.lastCheckedAt,
+          lotsUpdated,
+        },
+      };
+    }
+    return { ok: false, error: { code: "already_finalized" } };
+  }
   if (!lot.listing.source.active) return { ok: false, error: { code: "source_inactive" } };
 
   const cooldown = checkRefreshCooldown(lot.listing.lastCheckedAt, now);
   if (!cooldown.allowed) {
+    // Se outro usuário atualizou o catálogo dentro do cooldown, sincroniza o lote do chamador sem refazer HTTP.
+    const lotsUpdated = await syncTrackedLots(new Date(0), ownerScope);
+    if (lotsUpdated > 0) {
+      return {
+        ok: true,
+        value: {
+          currentBid: lot.listing.currentBidCents !== null ? cents(lot.listing.currentBidCents) : null,
+          status: lot.listing.status,
+          checkedAt: lot.listing.lastCheckedAt,
+          lotsUpdated,
+        },
+      };
+    }
     return { ok: false, error: { code: "cooldown", message: formatRefreshCooldownMessage(cooldown) } };
   }
 
