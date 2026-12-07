@@ -1,16 +1,6 @@
 "use client";
 
-import {
-  ChevronLeft,
-  CircleHelp,
-  Eye,
-  type LucideIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  Settings,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ChevronLeft, CircleHelp, Eye, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -32,87 +22,14 @@ import { cn } from "@/lib/utils";
 
 import { Brand } from "./brand";
 import { CommandPalette } from "./command-palette";
-import {
-  getCommandItemsServerSnapshot,
-  getCommandItemsSnapshot,
-  type QuickJumpItem,
-  subscribeCommandItems,
-} from "./command-palette-store";
+import { getCommandItemsServerSnapshot, getCommandItemsSnapshot, subscribeCommandItems } from "./command-palette-store";
 import { GlobalGuideDialog } from "./global-guide-dialog";
 import { setGuideDialogOpen } from "./guide-dialog-store";
 import { MobileNav } from "./mobile-nav";
-import { NAV_ITEMS, type NavBadges, NavLinks } from "./nav-links";
+import { type NavBadges, NavLinks } from "./nav-links";
+import { resolveRouteContext } from "./route-context";
 import { getSidebarServerSnapshot, getSidebarSnapshot, setSidebarCollapsed, subscribeSidebar } from "./sidebar-store";
 import { useIsMac } from "./use-is-mac";
-
-type RouteContext = {
-  section: string;
-  sectionHref: Route;
-  icon: LucideIcon;
-  detail: string | null;
-  detailMono?: boolean;
-};
-
-function resolveLotBreadcrumb(pathname: string, commandItems: readonly QuickJumpItem[]): string | null {
-  const match = commandItems.find((entry) => pathname === entry.href || pathname.startsWith(`${entry.href}/`));
-  if (!match?.meta) return null;
-  const lotSegment = match.meta.split("·")[0]?.trim();
-  return lotSegment ? lotSegment.toUpperCase() : null;
-}
-
-function resolveRouteContext(pathname: string | null, commandItems: readonly QuickJumpItem[]): RouteContext | null {
-  if (!pathname) return null;
-  if (pathname === "/sistema/preferencias" || pathname.startsWith("/sistema/preferencias/")) {
-    return {
-      section: "Preferências",
-      sectionHref: "/sistema/preferencias",
-      icon: SlidersHorizontal,
-      detail: null,
-    };
-  }
-  if (pathname === "/sistema" || pathname.startsWith("/sistema/")) {
-    const detail = pathname === "/sistema/fipe" ? "Correções FIPE" : "Coleta";
-    return {
-      section: "Sistema",
-      sectionHref: "/sistema",
-      icon: Settings,
-      detail,
-    };
-  }
-  const item = NAV_ITEMS.find((entry) =>
-    [entry.href, ...(entry.sections ?? [])].some(
-      (section) => pathname === section || pathname.startsWith(`${section}/`),
-    ),
-  );
-  if (!item) return null;
-
-  let detail: string | null = null;
-  let detailMono = false;
-  if (pathname === "/dashboard") detail = null;
-  else if (pathname === "/leiloes") detail = "Catálogo";
-  else if (pathname === "/leiloes/veiculos") detail = "Todos os veículos";
-  else if (pathname.startsWith("/leiloes/")) detail = "Leilão do catálogo";
-  else if (pathname === "/minhas-analises") detail = "Todos os lotes";
-  else if (pathname === "/minhas-analises/comparar") detail = "Comparar lotes";
-  else if (pathname === "/minhas-analises/leiloes/novo") detail = "Novo leilão";
-  else if (pathname.includes("/lotes/novo")) detail = "Novo lote";
-  else if (pathname.endsWith("/editar")) detail = "Editar";
-  else if (pathname.startsWith("/minhas-analises/leiloes/")) detail = "Leilão";
-  else if (pathname.startsWith("/lotes/")) {
-    const lotCode = resolveLotBreadcrumb(pathname, commandItems);
-    detail = lotCode ?? "Ficha do lote";
-    detailMono = lotCode !== null;
-  } else if (pathname.startsWith("/analise/")) detail = "Análise financeira";
-  else if (pathname === "/alertas") detail = "Novos lotes";
-  else if (pathname === "/monitores") detail = null;
-  else if (pathname === "/monitores/novo") detail = "Novo monitor";
-  else if (pathname.startsWith("/monitores/")) detail = "Editar monitor";
-  else if (pathname === "/mercado") detail = "Avaliar";
-  else if (pathname === "/mercado/panorama") detail = "Panorama";
-  else if (pathname === "/mercado/calibracao") detail = "Calibração";
-
-  return { section: item.label, sectionHref: item.href, icon: item.icon, detail, detailMono };
-}
 
 function HeaderRouteContext() {
   const pathname = usePathname();
