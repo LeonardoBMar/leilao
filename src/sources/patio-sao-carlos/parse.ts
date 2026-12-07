@@ -6,41 +6,41 @@ import {
 } from "@/domain/listings/condition";
 import { normalizePlaceName, stateCode } from "@/domain/listings/place";
 import type { ListingCategory, ListingInput, ListingStatus } from "@/domain/listings/types";
-import { bps, type Cents, cents, parseBRL } from "@/domain/money";
+import { bps, type Cents, cents } from "@/domain/money";
 import { formatDate } from "@/lib/format";
 import { err, ok, type Result } from "@/lib/result";
 
 import { PATIO_IMAGE_ORIGIN } from "../image-origins";
-import { parseMileageKm } from "../shared/coerce";
-import { brasiliaDateUtc, decodeHtmlEntities, extractNextFlightJson, htmlToLines } from "../shared/extract";
+import { filterOriginUrls, isRecord, parseIsoDate, parseMileageKm, parsePositiveBRL } from "../shared/coerce";
+import { brasiliaDateUtc, extractNextFlightJson, htmlToLines } from "../shared/extract";
 import { redactVehicleIds } from "../shared/redact";
 import type { ListingDetails, ParseError } from "../types";
+import { PATIO_NAME, patioListingUrl } from "./discover";
 import {
-  type PatioAuction,
   patioAuctionSchema,
   type PatioLegacyDateParts,
-  patioLegacyLiveLotSchema,
-  type PatioListItem,
+  patioLegacyRawSchema,
   type PatioLot,
-  patioLotListSchema,
   patioLotSchema,
+  type PatioRaw,
+  readPatioRaw,
+  sanitizeAuction,
+  type SanitizedPatioAuction,
+  sanitizeLot,
 } from "./schema";
 
-export const PATIO_BASE_URL = "https://patioestadualsc.org";
-export const PATIO_NAME = "Pátio Estadual São Carlos";
+export {
+  parsePatioEditalAddress,
+  parsePatioLotList,
+  PATIO_BASE_URL,
+  PATIO_NAME,
+  patioEditalUrl,
+  patioListingUrl,
+  patioListUrl,
+} from "./discover";
 
 /** Comissão fixa do leiloeiro (5%), confirmada no edital e no `ModalConfirmarLance` do site. */
 const PATIO_COMMISSION_BPS = bps(500);
-
-export const patioListingUrl = (externalId: string) => `${PATIO_BASE_URL}/lote/${externalId}/`;
-
-/** Listas por categoria (`/lotes/?categoriaId=N&pagina=P`): 1 veículos, 2 motocicletas. Paginação começa em 1. */
-export const patioListUrl = (category: number, page: number) =>
-  `${PATIO_BASE_URL}/lotes/?categoriaId=${category}&pagina=${page}`;
-
-/** Edital do lote: é onde o site informa o endereço real do pátio para visitação. */
-export const patioEditalUrl = (externalId: string) =>
-  `${PATIO_BASE_URL}/painel-api/v1/publico/edital?lote=${externalId}`;
 
 /** Situações legadas (`atualizar_leiloes.php`), usadas apenas para `detailsFromRaw` em `raw` antigo. */
 const LEGACY_STATUS_BY_SITUACAO: Record<number, ListingStatus> = {
@@ -109,59 +109,6 @@ type InfoField =
   | "key"
   | "recovery";
 
-/** Lista de lotes de uma categoria extraída do `initialLotes` embutido no HTML Next.js. */
-export function parsePatioLotList(html: string): Result<{ items: PatioListItem[]; totalPages: number }, ParseError> {
-  const raw = extractNextFlightJson(html, "initialLotes");
-  if (raw === null) return err("missing_data");
-  const parsed = patioLotListSchema.safeParse(raw);
-  if (!parsed.success) return err("invalid_data");
-  const { itens, porPagina, total } = parsed.data;
-  const totalPages = Math.max(1, Math.ceil(total / porPagina));
-  return ok({ items: itens, totalPages });
-}
-
-/** "Endereço Pátio: Estr. ..., 2840, ÁGUA FRIA, São Carlos, SÃO PAULO, 13575-675" do edital. */
-export function parsePatioEditalAddress(html: string): string | null {
-  const match = /Endere(?:ço|&ccedil;o) P(?:á|&aacute;)tio:\s*<\/strong>\s*([^<]+)</i.exec(html);
-  const address = match?.[1] ? decodeHtmlEntities(match[1]).replace(/\s+/g, " ").trim() : "";
-  return address === "" ? null : address;
-}
-
-/** Dado bruto guardado em `listings.raw` (sem `metadados` de placa/chassi/Renavam e sem quem deu lance). */
-type PatioRaw = {
-  info: Record<string, string>;
-  notes: string[];
-  description: string | null;
-  lote: SanitizedPatioLot;
-  leilao: SanitizedPatioAuction | null;
-  yardAddress: string | null;
-};
-
-type SanitizedPatioLot = {
-  id: string;
-  titulo: string;
-  auctionId: string;
-  numero: number | null;
-  categoria: string | null;
-  status: string;
-  lanceAtualCentavos: number | null;
-  lanceInicialCentavos: number | null;
-  valorFipeCentavos: number | null;
-  qtdLances: number;
-  aberturaIso: string | null;
-  fechamentoIso: string | null;
-};
-
-type SanitizedPatioAuction = {
-  id: string;
-  titulo: string | null;
-  comitente: string | null;
-  aberturaIso: string | null;
-  fechamentoIso: string | null;
-  taxaAdministrativa: string | null;
-  outrosCustos: string | null;
-};
-
 /**
  * Reaproveita o endereço do pátio já coletado no `raw` da visita anterior para o mesmo lote, evitando uma nova
  * requisição ao edital a cada revisita.
@@ -212,7 +159,7 @@ export function parsePatioListing(
 
 /** Descrição, condição e situação a partir de `raw` (suporta formato novo e legado para `db:reparse`). */
 export function patioDetailsFromRaw(raw: unknown, now: Date): ListingDetails | null {
-  const current = readRaw(raw);
+  const current = readPatioRaw(raw);
   if (current) {
     const endsAt = parseIsoDate(current.lote.fechamentoIso);
     return {
@@ -280,7 +227,7 @@ function fromRaw(raw: PatioRaw, photoUrls: string[], now: Date): ListingInput {
     marketValue:
       lote.valorFipeCentavos !== null && lote.valorFipeCentavos > 0
         ? cents(lote.valorFipeCentavos)
-        : money(field("fipe")),
+        : parsePositiveBRL(field("fipe")),
     costs: {
       commissionRate: PATIO_COMMISSION_BPS,
       dispatcherFee: null,
@@ -295,14 +242,11 @@ function fromRaw(raw: PatioRaw, photoUrls: string[], now: Date): ListingInput {
 }
 
 /**
- * Situações confirmadas no bundle do site (`situacaoLote` e cartão de lote):
- * - `OPEN` → `open`
- * - `CONDITIONAL` → `conditional`
- * - `CLOSED` com `qtdLances > 0` ("Lote Arrematado") → `sold`; sem lances → `unsold`
- * - `DIRECT_SALE` e qualquer outra situação não mapeada → `open` antes do fim e `unknown` depois.
+ * `CLOSED` com lances é vendido; sem lances, sem arrematação (documentado na tela do lote e nas listas de encerrados).
+ * `DIRECT_SALE` (venda direta após o pregão) segue aberto enquanto não passou do prazo.
  */
 function mapStatus(status: string, bidCount: number, endsAt: Date | null, now: Date): ListingStatus {
-  switch (status) {
+  switch (status.toUpperCase()) {
     case "OPEN":
       return "open";
     case "CONDITIONAL":
@@ -364,87 +308,32 @@ function placeOf(address: string | null): ListingInput["location"] {
 }
 
 function photosOf(lote: PatioLot): string[] {
-  const urls = lote.imagens
-    .map((image) => image.src.trim())
-    .filter((src) => src.startsWith(`${PATIO_IMAGE_ORIGIN}/`) && !src.includes("/thumbs/"));
-  return [...new Set(urls)];
+  return filterOriginUrls(
+    lote.imagens.map((image) => image.src).filter((src) => !src.includes("/thumbs/")),
+    `${PATIO_IMAGE_ORIGIN}/`,
+  );
 }
 
 function otherFeesOf(leilao: SanitizedPatioAuction | null): Cents | null {
   if (!leilao) return null;
-  const admin = money(leilao.taxaAdministrativa) ?? 0;
-  const other = money(leilao.outrosCustos) ?? 0;
+  const admin = parsePositiveBRL(leilao.taxaAdministrativa) ?? 0;
+  const other = parsePositiveBRL(leilao.outrosCustos) ?? 0;
   const total = admin + other;
   return total > 0 ? cents(total) : null;
 }
 
-function sanitizeLot(lote: PatioLot): SanitizedPatioLot {
-  return {
-    id: lote.id,
-    titulo: lote.titulo,
-    auctionId: lote.auctionId,
-    numero: lote.numero ?? null,
-    categoria: lote.categoria ?? null,
-    status: lote.status,
-    lanceAtualCentavos: lote.lanceAtualCentavos ?? null,
-    lanceInicialCentavos: lote.lanceInicialCentavos ?? null,
-    valorFipeCentavos: lote.valorFipeCentavos ?? null,
-    qtdLances: lote.qtdLances,
-    aberturaIso: lote.aberturaIso ?? null,
-    fechamentoIso: lote.fechamentoIso ?? null,
-  };
-}
-
-function sanitizeAuction(leilao: PatioAuction): SanitizedPatioAuction {
-  return {
-    id: leilao.id,
-    titulo: leilao.titulo ?? null,
-    comitente: leilao.comitente ?? null,
-    aberturaIso: leilao.aberturaIso ?? null,
-    fechamentoIso: leilao.fechamentoIso ?? null,
-    taxaAdministrativa: leilao.taxaAdministrativa == null ? null : String(leilao.taxaAdministrativa),
-    outrosCustos: leilao.outrosCustos == null ? null : String(leilao.outrosCustos),
-  };
-}
-
-function readRaw(raw: unknown): PatioRaw | null {
-  if (!isRecord(raw) || !isRecord(raw.info) || !Array.isArray(raw.notes) || !isRecord(raw.lote)) return null;
-  const lote = patioLotSchema.safeParse(raw.lote);
-  if (!lote.success) return null;
-  const leilao = isRecord(raw.leilao) ? patioAuctionSchema.safeParse(raw.leilao) : null;
-  const info = Object.fromEntries(
-    Object.entries(raw.info).flatMap(([key, value]) => (typeof value === "string" ? [[key, value]] : [])),
-  );
-  const notes = raw.notes.filter((note): note is string => typeof note === "string");
-  const description = typeof raw.description === "string" ? raw.description : null;
-  const yardAddress = typeof raw.yardAddress === "string" ? raw.yardAddress : null;
-  return {
-    info,
-    notes,
-    description,
-    lote: sanitizeLot(lote.data),
-    leilao: leilao?.success ? sanitizeAuction(leilao.data) : null,
-    yardAddress,
-  };
-}
-
 function legacyDetailsFromRaw(raw: unknown, now: Date): ListingDetails | null {
-  if (!isRecord(raw) || !isRecord(raw.info) || !Array.isArray(raw.notes)) return null;
-  const live = patioLegacyLiveLotSchema.safeParse(raw.live);
-  if (!live.success) return null;
-  const info = Object.fromEntries(
-    Object.entries(raw.info).flatMap(([key, value]) => (typeof value === "string" ? [[key, value]] : [])),
-  );
-  const notes = raw.notes.filter((note): note is string => typeof note === "string");
-  const description = typeof raw.description === "string" ? raw.description : null;
-  const endsAt = legacyBrasiliaDate(live.data.cronometro.data.fim);
-  const known = LEGACY_STATUS_BY_SITUACAO[live.data.situacao];
+  const parsed = patioLegacyRawSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const { info, notes, description, live } = parsed.data;
+  const endsAt = legacyBrasiliaDate(live.cronometro.data.fim);
+  const known = LEGACY_STATUS_BY_SITUACAO[live.situacao];
   const status: ListingStatus = known ?? (endsAt !== null && endsAt < now ? "unknown" : "open");
   return {
     description: describe({ notes, description }),
     condition: conditionOf({ info, notes, description }),
     status,
-    sourceStatus: String(live.data.situacao),
+    sourceStatus: String(live.situacao),
   };
 }
 
@@ -461,19 +350,6 @@ function legacyBrasiliaDate(parts: PatioLegacyDateParts): Date | null {
   });
 }
 
-function parseIsoDate(iso: string | null | undefined): Date | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function money(text: string | null | undefined): Cents | null {
-  const cleaned = text?.replace(/[^\d.,-]/g, "") ?? "";
-  if (cleaned === "") return null;
-  const value = parseBRL(cleaned);
-  return value !== null && value > 0 ? value : null;
-}
-
 function toYear(value: string | null): number | null {
   const year = Number(value?.match(/\d{4}/)?.[0]);
   return Number.isInteger(year) && year >= 1900 && year <= 2100 ? year : null;
@@ -485,6 +361,3 @@ function toYesNo(value: string | null): boolean | null {
   if (normalized.startsWith("NAO")) return false;
   return null;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
