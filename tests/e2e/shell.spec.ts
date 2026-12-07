@@ -34,6 +34,7 @@ test.describe("casca e paleta de comandos", () => {
 
     await page.getByRole("link", { name: "Leilões" }).first().click();
     await page.waitForURL((url) => url.pathname === "/leiloes");
+    await expect(page.getByRole("heading", { level: 1, name: "Leilões" })).toBeVisible();
     await expect(breadcrumb).toContainText("Leilões");
 
     await page.getByRole("link", { name: "Mercado" }).first().click();
@@ -99,10 +100,11 @@ test.describe("casca e paleta de comandos", () => {
     await expect(guide).not.toBeVisible();
   });
 
-  test("reproduz bug de <Activity>: paleta permanece aberta ao voltar pelo histórico", async ({ page }) => {
+  test("fecha a paleta e limpa a busca ao voltar pelo histórico (Activity)", async ({ page }) => {
     await page.goto("/dashboard");
     await page.getByRole("link", { name: "Leilões" }).first().click();
     await page.waitForURL((url) => url.pathname === "/leiloes");
+    await expect(page.getByRole("heading", { level: 1, name: "Leilões" })).toBeVisible();
 
     await page.keyboard.press("Control+k");
     const dialog = page.getByRole("dialog", { name: "Navegação rápida" });
@@ -113,8 +115,12 @@ test.describe("casca e paleta de comandos", () => {
     await page.goBack();
     await page.waitForURL((url) => url.pathname === "/dashboard");
 
-    // Reproduz bug <Activity> antes do fix — será invertido no commit do fix (Etapa 5).
+    await expect(dialog).not.toBeVisible();
+
+    await page.keyboard.press("Control+k");
     await expect(dialog).toBeVisible();
-    await expect(combobox).toHaveValue("calibracao");
+    await expect(combobox).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
   });
 });

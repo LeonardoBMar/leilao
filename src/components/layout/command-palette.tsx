@@ -27,8 +27,11 @@ import {
 import { setGuideDialogOpen } from "./guide-dialog-store";
 import { useIsMac } from "./use-is-mac";
 
-/** Registra navegações por links comuns (sidebar/dashboard/lotes acompanhados) no histórico de Recentes da paleta. */
-function RecordPathnameRecent() {
+/**
+ * Sincroniza mudanças de rota com a paleta: registra recentes e fecha/limpa a busca ao sair da rota
+ * (evita que `<Activity>` mantenha a paleta aberta ao navegar pelo histórico, D-105).
+ */
+function CommandPaletteRouteSync({ onNavigateAway }: { onNavigateAway: () => void }) {
   const pathname = usePathname();
   const quickItems = useSyncExternalStore(
     subscribeCommandItems,
@@ -39,7 +42,11 @@ function RecordPathnameRecent() {
 
   useEffect(() => {
     if (!pathname || pathname === prevPathname.current) return;
+    const isRouteChange = prevPathname.current !== null;
     prevPathname.current = pathname;
+    if (isRouteChange) {
+      onNavigateAway();
+    }
     const match = findStaticDestination(pathname);
     if (match?.href) {
       recordRecent({ href: match.href, label: match.label, meta: match.meta });
@@ -49,7 +56,7 @@ function RecordPathnameRecent() {
     if (quickMatch) {
       recordRecent({ href: quickMatch.href, label: quickMatch.label, meta: quickMatch.meta });
     }
-  }, [pathname, quickItems]);
+  }, [pathname, quickItems, onNavigateAway]);
 
   return null;
 }
@@ -135,7 +142,7 @@ export function CommandPalette() {
   return (
     <>
       <Suspense fallback={null}>
-        <RecordPathnameRecent />
+        <CommandPaletteRouteSync onNavigateAway={() => handleOpenChange(false)} />
       </Suspense>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
