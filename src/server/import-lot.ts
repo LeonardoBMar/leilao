@@ -1,7 +1,7 @@
 import "server-only";
 
 import { calculateMaxBid } from "@/domain/finance/calculator";
-import { defaultAssumptions, type UserDefaultOverrides } from "@/domain/finance/defaults";
+import { defaultAssumptions, IMPORTED_DRAFT_NOTES_PREFIX, type UserDefaultOverrides } from "@/domain/finance/defaults";
 import { type ImportPreviewResult, parseExternalLot } from "@/domain/import/universal";
 import type { DamageLevel } from "@/domain/listings/condition";
 import { estimatePrice } from "@/domain/listings/estimates";
@@ -241,7 +241,7 @@ export async function importExternalLotForOwner(
   const safeVehicleVersion = input.vehicleVersion ? redactVehicleIds(input.vehicleVersion) : null;
   const safeNotes = input.notes ? redactVehicleIds(input.notes) : null;
   const draftNotesLines = [
-    `Importado de ${input.auctioneer} (Importador Universal). Revise antes de fixar.`,
+    `${IMPORTED_DRAFT_NOTES_PREFIX}${input.auctioneer} (Importador Universal). Revise antes de fixar.`,
     fipeCents !== null ? `- FIPE: ${formatBRL(fipeCents)}${fipeSource ? ` (${fipeSource})` : ""}` : null,
     input.commissionRateBps !== null ? `- Comissão importada: ${formatBps(input.commissionRateBps)}` : null,
     input.otherFeesCents !== null ? `- Outras taxas importadas: ${formatBRL(input.otherFeesCents)}` : null,
