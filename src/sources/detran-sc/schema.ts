@@ -1,6 +1,13 @@
 import { z } from "zod";
 
 /**
+ * Leiloeiros do rodízio do Detran-SC que usam a plataforma Astavero: a mesma aplicação e a mesma API em cada site.
+ * Os demais do rodízio usam outras plataformas (docs/FONTES-PENDENTES.md, linha 29).
+ */
+export const ASTAVERO_SITE_KEYS = ["maxter", "krobel", "deltta", "damiani"] as const;
+export type AstaveroSite = (typeof ASTAVERO_SITE_KEYS)[number];
+
+/**
  * Respostas da API JSON da plataforma Astavero, a mesma que a tela dos sites usa (docs/PLANO-COLETA.md §2.10). Os
  * objetos trazem mais campos do que estes; só o que o adaptador lê é validado, e o resto não é guardado.
  */
@@ -66,3 +73,43 @@ export type AstaveroLot = z.infer<typeof astaveroLotSchema>;
 
 /** Id desconhecido volta `{"lote": null}`. */
 export const astaveroLotResponseSchema = z.looseObject({ lote: z.unknown() });
+
+/**
+ * Dado bruto guardado em `listings.raw`: o lote como o site o descreve, já sem placa, motor e chassi da ficha e sem nada
+ * de quem deu lance (de cada lance, só o valor). Valores em reais, como o site escreve.
+ */
+export const detranScRawSchema = z.object({
+  site: z.enum(ASTAVERO_SITE_KEYS),
+  auctionId: z.string(),
+  lotId: z.string(),
+  lotNumber: z.string(),
+  /** "AUTOMÓVEL FIAT/PALIO EX Ano: 2001/2002". */
+  name: z.string(),
+  status: z.string(),
+  /** Motivo da retirada, quando o site informa. */
+  reason: z.string().nullable(),
+  salvage: z.boolean(),
+  /** Linhas da ficha além do nome e do ano, sem identificadores do veículo. */
+  details: z.array(z.string()),
+  appraisal: z.number().nullable(),
+  startingBid: z.number().nullable(),
+  commissionPercent: z.number().nullable(),
+  yard: z.object({
+    name: z.string().nullable(),
+    city: z.string().nullable(),
+    state: z.string().nullable(),
+    address: z.string().nullable(),
+  }),
+  auctionAt: z.iso.datetime().nullable(),
+  opensAt: z.iso.datetime().nullable(),
+  closedAt: z.iso.datetime().nullable(),
+  photos: z.array(z.string()),
+  /** Valores dos lances, do maior para o menor. */
+  bids: z.array(z.number()),
+});
+export type DetranScRaw = z.infer<typeof detranScRawSchema>;
+
+export function readDetranScRaw(raw: unknown): DetranScRaw | null {
+  const parsed = detranScRawSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}

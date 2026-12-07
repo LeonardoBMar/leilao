@@ -1,34 +1,33 @@
-import { z } from "zod";
-
 import { EMPTY_CONDITION, type ListingCondition } from "@/domain/listings/condition";
 import { stateCode } from "@/domain/listings/place";
 import type { ListingCategory, ListingInput, ListingStatus } from "@/domain/listings/types";
-import { bps } from "@/domain/money";
 import { formatDate } from "@/lib/format";
 import { err, ok, type Result } from "@/lib/result";
 
 import { ASTAVERO_IMAGE_ORIGIN } from "../image-origins";
+import { filterOriginUrls, parseIsoDate, percentToBps } from "../shared/coerce";
 import { splitDetranVehicle } from "../shared/detran-vehicle";
 import { htmlToLines, nonEmpty, parseJson, parseYear as toYear, plainUpper, reaisToCents } from "../shared/extract";
 import { redactVehicleIds } from "../shared/redact";
 import type { ListingDetails, ParseError } from "../types";
 import {
+  ASTAVERO_SITE_KEYS,
   astaveroListedLotSchema,
   astaveroListSchema,
   type AstaveroLot,
   astaveroLotResponseSchema,
   astaveroLotSchema,
+  type AstaveroSite,
+  type DetranScRaw,
+  detranScRawSchema,
+  readDetranScRaw,
 } from "./schema";
+
+export { ASTAVERO_SITE_KEYS, type AstaveroSite, type DetranScRaw, detranScRawSchema, readDetranScRaw };
 
 export const DETRAN_SC_NAME = "Detran-SC";
 export const DETRAN_SC_BASE_URL = "https://www.detran.sc.gov.br/leiloes/";
 
-/**
- * Leiloeiros do rodízio do Detran-SC que usam a plataforma Astavero: a mesma aplicação e a mesma API em cada site.
- * Os demais do rodízio usam outras plataformas (docs/FONTES-PENDENTES.md, linha 29).
- */
-export const ASTAVERO_SITE_KEYS = ["maxter", "krobel", "deltta", "damiani"] as const;
-export type AstaveroSite = (typeof ASTAVERO_SITE_KEYS)[number];
 export const ASTAVERO_SITES: Readonly<Record<AstaveroSite, { name: string; baseUrl: string }>> = {
   maxter: { name: "Maxter Leilões", baseUrl: "https://www.maxterleiloes.com.br" },
   krobel: { name: "Krobel Leilões", baseUrl: "https://www.krobelleiloes.com.br" },
@@ -103,46 +102,6 @@ export function parseAstaveroList(json: string, site: AstaveroSite): Result<Asta
     pages: list.data.pag?.pages ?? null,
     page: list.data.pag?.page ?? null,
   });
-}
-
-/**
- * Dado bruto guardado em `listings.raw`: o lote como o site o descreve, já sem placa, motor e chassi da ficha e sem nada
- * de quem deu lance (de cada lance, só o valor). Valores em reais, como o site escreve.
- */
-export const detranScRawSchema = z.object({
-  site: z.enum(ASTAVERO_SITE_KEYS),
-  auctionId: z.string(),
-  lotId: z.string(),
-  lotNumber: z.string(),
-  /** "AUTOMÓVEL FIAT/PALIO EX Ano: 2001/2002". */
-  name: z.string(),
-  status: z.string(),
-  /** Motivo da retirada, quando o site informa. */
-  reason: z.string().nullable(),
-  salvage: z.boolean(),
-  /** Linhas da ficha além do nome e do ano, sem identificadores do veículo. */
-  details: z.array(z.string()),
-  appraisal: z.number().nullable(),
-  startingBid: z.number().nullable(),
-  commissionPercent: z.number().nullable(),
-  yard: z.object({
-    name: z.string().nullable(),
-    city: z.string().nullable(),
-    state: z.string().nullable(),
-    address: z.string().nullable(),
-  }),
-  auctionAt: z.iso.datetime().nullable(),
-  opensAt: z.iso.datetime().nullable(),
-  closedAt: z.iso.datetime().nullable(),
-  photos: z.array(z.string()),
-  /** Valores dos lances, do maior para o menor. */
-  bids: z.array(z.number()),
-});
-export type DetranScRaw = z.infer<typeof detranScRawSchema>;
-
-export function readDetranScRaw(raw: unknown): DetranScRaw | null {
-  const parsed = detranScRawSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
 }
 
 /** Resposta de `POST /app/pregao/lote`. `ok(null)`: o site não conhece o lote. */
@@ -263,8 +222,7 @@ function mapStatus(raw: DetranScRaw, now: Date): ListingStatus {
 
 /** Fim do lote: o fechamento registrado ou, antes dele, o início do pregão (os lotes fecham um a um a partir dali). */
 function endsAtOf(raw: DetranScRaw): Date | null {
-  const at = raw.closedAt ?? raw.auctionAt;
-  return at === null ? null : new Date(at);
+  return parseIsoDate(raw.closedAt ?? raw.auctionAt);
 }
 
 export function buildDetranScListing(raw: DetranScRaw, now: Date): ListingInput {
@@ -273,7 +231,7 @@ export function buildDetranScListing(raw: DetranScRaw, now: Date): ListingInput 
   const salvage = raw.salvage || name.type === "SUCATA";
   const topBid = raw.bids[0];
   const site = ASTAVERO_SITES[raw.site];
-  const auctionAt = raw.auctionAt === null ? null : new Date(raw.auctionAt);
+  const auctionAt = parseIsoDate(raw.auctionAt);
 
   return {
     externalId: detranScExternalId(raw),
@@ -305,7 +263,7 @@ export function buildDetranScListing(raw: DetranScRaw, now: Date): ListingInput 
     sellerName: "DETRAN/SC",
     description: descriptionOf(raw),
     condition: conditionOf(salvage),
-    startsAt: raw.opensAt === null ? null : new Date(raw.opensAt),
+    startsAt: parseIsoDate(raw.opensAt),
     endsAt: endsAtOf(raw),
     location: {
       yardName: raw.yard.name,
@@ -321,14 +279,14 @@ export function buildDetranScListing(raw: DetranScRaw, now: Date): ListingInput 
     // A avaliação do Detran é o lance inicial, não o valor de mercado: o coletor casa na FIPE (D-47).
     marketValue: null,
     costs: {
-      commissionRate: raw.commissionPercent === null ? null : bps(Math.round(raw.commissionPercent * 100)),
+      commissionRate: percentToBps(raw.commissionPercent),
       dispatcherFee: null,
       removalFee: null,
       storageFee: null,
       inspectionFee: null,
       otherFees: null,
     },
-    photoUrls: raw.photos.filter((url) => url.startsWith(PHOTO_PREFIX)),
+    photoUrls: filterOriginUrls(raw.photos, PHOTO_PREFIX),
     raw,
   };
 }
@@ -361,7 +319,5 @@ function conditionOf(salvage: boolean): ListingCondition {
 }
 
 function isoOrNull(text: string | null | undefined): string | null {
-  if (!text) return null;
-  const date = new Date(text);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  return parseIsoDate(text)?.toISOString() ?? null;
 }
