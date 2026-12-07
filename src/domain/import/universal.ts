@@ -383,10 +383,13 @@ function extractStructuredMeta(html: string): StructuredMeta {
             if (isPlainObject(offer)) {
               const price = offer.price;
               if (typeof price === "number" && Number.isFinite(price) && price > 0) {
-                result.priceCents = cents(Math.round(price * 100));
+                const candidate = Math.round(price * 100);
+                if (candidate <= 500_000_000) result.priceCents = cents(candidate);
               } else if (typeof price === "string") {
                 const parsedPrice = parseFlexibleBRL(price.trim().replace(/[.,]+$/, ""));
-                if (parsedPrice !== null && parsedPrice > 0) result.priceCents = parsedPrice;
+                if (parsedPrice !== null && parsedPrice > 0 && parsedPrice <= 500_000_000) {
+                  result.priceCents = parsedPrice;
+                }
               }
             }
           }

@@ -143,5 +143,10 @@ describe("parseExternalLot", () => {
       content: "HONDA FIT EX 2020 Lance atual: R$ 1000.000",
     });
     expect(malformed.currentBidCents).toBeNull();
+
+    const ldMalformed = parseExternalLot({
+      content: `<script type="application/ld+json">{"@type":"Vehicle","brand":"Honda","model":"FIT","vehicleModelDate":2020,"offers":{"price":"42500.000"}}</script>`,
+    });
+    expect(ldMalformed.currentBidCents).toBeNull();
   });
 });
