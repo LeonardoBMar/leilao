@@ -179,6 +179,10 @@ export function createPoliteFetcher({
             if (pinned.kind === "too_large") {
               return { ok: false, status: pinned.status, error: "resposta excede o limite de tamanho", retry: false };
             }
+            if (now() >= deadline) {
+              deadlineReached = true;
+              return { ok: false, status: null, error: DEADLINE_ERROR, retry: false };
+            }
             return { ok: false, status: null, error: formatFetchError(pinned.error), retry: true };
           }
           status = pinned.status;
@@ -257,6 +261,10 @@ export function createPoliteFetcher({
         };
       }
     } catch (error) {
+      if (now() >= deadline) {
+        deadlineReached = true;
+        return { ok: false, status: null, error: DEADLINE_ERROR, retry: false };
+      }
       return { ok: false, status: null, error: formatFetchError(error), retry: true };
     }
   }

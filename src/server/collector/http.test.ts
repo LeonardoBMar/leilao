@@ -459,4 +459,33 @@ describe("createPoliteFetcher", () => {
     }
     expect(await fetcher.get("https://fonte/null-proto")).toMatchObject({ ok: false, error: "erro desconhecido" });
   });
+
+  it("sinaliza DEADLINE_ERROR e encerra chamadas seguintes quando o prazo vence na última tentativa", async () => {
+    let time = 1_000;
+    let calls = 0;
+    const fetcher = createPoliteFetcher({
+      fetchImpl: async () => {
+        calls += 1;
+        time = 5_000;
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      },
+      now: () => time,
+      deadline: 5_000,
+      minIntervalMs: 0,
+      maxAttempts: 1,
+    });
+
+    expect(await fetcher.get("https://fonte/ultimo-salto")).toEqual({
+      ok: false,
+      status: null,
+      error: "tempo da execução esgotado",
+    });
+    // Chamada subsequente não tenta rede após o deadline expirar.
+    expect(await fetcher.get("https://fonte/proximo")).toEqual({
+      ok: false,
+      status: null,
+      error: "tempo da execução esgotado",
+    });
+    expect(calls).toBe(1);
+  });
 });
