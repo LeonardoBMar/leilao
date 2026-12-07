@@ -221,24 +221,43 @@ export function brasiliaDateUtc(parts: {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** Converte "DD/MM/AAAA HH:MM[:SS]" ou "AAAA-MM-DD HH:MM[:SS]" em horário de Brasília para UTC. */
+/**
+ * Converte "DD/MM/AAAA HH:MM[:SS]", "DD/MM/AAAA HHh[MM]" ou "AAAA-MM-DD[ T]HH:MM[:SS][.ffffff]"
+ * em horário de Brasília para UTC.
+ */
 export function parseBrasiliaDateTime(text: string): Date | null {
   const trimmed = text.trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
-  const br = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
-  const parts = iso
-    ? [iso[1], iso[2], iso[3], iso[4], iso[5], iso[6]]
-    : br
-      ? [br[3], br[2], br[1], br[4], br[5], br[6]]
-      : [];
-  if (!parts[0] || !parts[1] || !parts[2] || !parts[3] || !parts[4]) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$/.exec(trimmed);
+  if (iso) {
+    return brasiliaDateUtc({
+      year: Number(iso[1]),
+      month: Number(iso[2]),
+      day: Number(iso[3]),
+      hour: Number(iso[4]),
+      minute: Number(iso[5]),
+      second: Number(iso[6] ?? 0),
+    });
+  }
+  const brColon = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (brColon) {
+    return brasiliaDateUtc({
+      year: Number(brColon[3]),
+      month: Number(brColon[2]),
+      day: Number(brColon[1]),
+      hour: Number(brColon[4]),
+      minute: Number(brColon[5]),
+      second: Number(brColon[6] ?? 0),
+    });
+  }
+  const brHour = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2})h(\d{2})?$/.exec(trimmed);
+  if (!brHour) return null;
   return brasiliaDateUtc({
-    year: Number(parts[0]),
-    month: Number(parts[1]),
-    day: Number(parts[2]),
-    hour: Number(parts[3]),
-    minute: Number(parts[4]),
-    second: Number(parts[5] ?? 0),
+    year: Number(brHour[3]),
+    month: Number(brHour[2]),
+    day: Number(brHour[1]),
+    hour: Number(brHour[4]),
+    minute: Number(brHour[5] ?? 0),
+    second: 0,
   });
 }
 

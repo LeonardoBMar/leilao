@@ -6,6 +6,7 @@ import {
   extractNextFlightJson,
   htmlToText,
   nonEmpty,
+  parseBrasiliaDateTime,
   parseJson,
   parseYear,
   plainUpper,
@@ -94,5 +95,17 @@ describe("parseYear", () => {
     expect(parseYear("")).toBeNull();
     expect(parseYear(null)).toBeNull();
     expect(parseYear(undefined)).toBeNull();
+  });
+});
+
+describe("parseBrasiliaDateTime", () => {
+  it("converte formatos BR, ISO com espaço ou T, microssegundos e HHhMM para UTC", () => {
+    expect(parseBrasiliaDateTime("06/10/2026 15:31:25")).toEqual(new Date("2026-10-06T18:31:25Z"));
+    expect(parseBrasiliaDateTime("2026-10-09 16:54:00")).toEqual(new Date("2026-10-09T19:54:00Z"));
+    expect(parseBrasiliaDateTime("2026-10-09T16:54:00")).toEqual(new Date("2026-10-09T19:54:00Z"));
+    expect(parseBrasiliaDateTime("2026-10-02 14:27:59.000000")).toEqual(new Date("2026-10-02T17:27:59Z"));
+    expect(parseBrasiliaDateTime("30/09/2026  10h00")).toEqual(new Date("2026-09-30T13:00:00Z"));
+    expect(parseBrasiliaDateTime("30/09/2026 9h")).toEqual(new Date("2026-09-30T12:00:00Z"));
+    expect(parseBrasiliaDateTime("data inválida")).toBeNull();
   });
 });
