@@ -105,4 +105,58 @@ describe("auditNoticeText", () => {
     const malformed = auditNoticeText("Taxa administrativa de R$ 1000.000 por lote.");
     expect(malformed.extractedFees.adminFeesCents).toBeNull();
   });
+
+  it("aplica limiares de prazo de pagamento (48h) e documentacao (45d) e ignora prazos acima de 365", () => {
+    const shortDays = auditNoticeText("Pagamento em até 2 dias após arrematação. Documentação em até 30 dias úteis.");
+    expect(shortDays.extractedFees.paymentDeadlineHours).toBe(48);
+    expect(shortDays.findings.find((f) => f.id === "payment_deadline")?.severity).toBe("warning");
+    expect(shortDays.extractedFees.documentDeadlineDays).toBe(30);
+    expect(shortDays.findings.find((f) => f.id === "document_deadline")?.severity).toBe("info");
+
+    const longPayment = auditNoticeText(
+      "Quitação em até 5 dias úteis. Emissão do documento prazo de 45 dias. Pagamento prazo de 400 dias.",
+    );
+    expect(longPayment.extractedFees.paymentDeadlineHours).toBe(120);
+    expect(longPayment.findings.find((f) => f.id === "payment_deadline")?.severity).toBe("info");
+    expect(longPayment.extractedFees.documentDeadlineDays).toBe(45);
+    expect(longPayment.findings.find((f) => f.id === "document_deadline")?.severity).toBe("warning");
+
+    const implausible = auditNoticeText("Pagamento prazo de 400 dias e documento em até 400 dias.");
+    expect(implausible.extractedFees.paymentDeadlineHours).toBeNull();
+    expect(implausible.extractedFees.documentDeadlineDays).toBeNull();
+  });
+
+  it("ignora comissao acima de 30%, suporta formato sufixado e fallback de teto/estadia sem valor valido", () => {
+    const suffixed = auditNoticeText("Será devida 5,5% (cinco e meio por cento) a título de comissão.");
+    expect(suffixed.extractedFees.commissionRateBps).toBe(bps(550));
+    expect(suffixed.findings.find((f) => f.id === "commission_rate")?.title).toContain("5,5%");
+
+    const absurdCommission = auditNoticeText("Comissão do leiloeiro de 35% sobre o lance.");
+    expect(absurdCommission.extractedFees.commissionRateBps).toBeNull();
+    expect(absurdCommission.findings.some((f) => f.id === "commission_rate")).toBe(false);
+
+    const unparseableAmounts = auditNoticeText(
+      "Débitos de IPVA limitados a R$ 900.000,00 por lote. Estadia no pátio de R$ 900.000,00 por dia.",
+    );
+    expect(unparseableAmounts.extractedFees.debtsCapCents).toBeNull();
+    expect(unparseableAmounts.findings.find((f) => f.id === "debts_capped")?.summary).toBe(
+      "O edital estabelece teto de responsabilidade por débitos para o arrematante.",
+    );
+    expect(unparseableAmounts.extractedFees.dailyStorageCents).toBeNull();
+    expect(unparseableAmounts.findings.find((f) => f.id === "daily_storage")?.title).toBe(
+      "Cobrança de estadia em pátio após o prazo",
+    );
+  });
+
+  it("evita conflito debts_seller quando debts_buyer se aplica e inclui reticencias em trechos longos", () => {
+    const pad = "Cláusula geral de alienação de bens móveis em leilão público presencial e eletrônico. ".repeat(3);
+    const notice = `${pad}Os débitos de IPVA correrão por conta do arrematante, salvo eventuais multas quitadas pelo comitente.${pad}`;
+    const result = auditNoticeText(notice);
+
+    expect(result.findings.some((f) => f.id === "debts_buyer")).toBe(true);
+    expect(result.findings.some((f) => f.id === "debts_seller")).toBe(false);
+    const buyer = result.findings.find((f) => f.id === "debts_buyer");
+    expect(buyer?.excerpt.startsWith("…")).toBe(true);
+    expect(buyer?.excerpt.endsWith("…")).toBe(true);
+  });
 });
