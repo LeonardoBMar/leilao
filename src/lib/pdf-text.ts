@@ -95,87 +95,84 @@ function skipSpaces(text: string, index: number): number {
   return i;
 }
 
+type StreamToken = { text: string | null; nextIndex: number };
+
+function readTjString(streamText: string, openIndex: number): StreamToken | null {
+  if (streamText[openIndex] === "(") {
+    const parsed = readBalancedParen(streamText, openIndex);
+    if (!parsed) return null;
+    const after = skipSpaces(streamText, parsed.nextIndex);
+    if (streamText.startsWith("Tj", after)) {
+      return { text: decodePdfLiteral(parsed.value), nextIndex: after + 2 };
+    }
+    return { text: null, nextIndex: parsed.nextIndex };
+  }
+  const close = streamText.indexOf(">", openIndex + 1);
+  if (close === -1) return null;
+  const after = skipSpaces(streamText, close + 1);
+  if (streamText.startsWith("Tj", after)) {
+    return { text: decodeHexString(streamText.slice(openIndex + 1, close)), nextIndex: after + 2 };
+  }
+  return { text: null, nextIndex: close + 1 };
+}
+
+function readNextArrayPiece(
+  streamText: string,
+  index: number,
+): { piece: string | null; nextIndex: number; ended?: boolean } | null {
+  const ch = streamText[index];
+  if (ch === "]") return { piece: null, nextIndex: index + 1, ended: true };
+  if (ch === "(") {
+    const parsed = readBalancedParen(streamText, index);
+    return parsed ? { piece: decodePdfLiteral(parsed.value), nextIndex: parsed.nextIndex } : null;
+  }
+  if (ch === "<" && streamText[index + 1] !== "<") {
+    const close = streamText.indexOf(">", index + 1);
+    if (close === -1) return null;
+    return { piece: decodeHexString(streamText.slice(index + 1, close)), nextIndex: close + 1 };
+  }
+  return { piece: null, nextIndex: index + 1 };
+}
+
+function readTjArray(streamText: string, openIndex: number): StreamToken | null {
+  const parts: string[] = [];
+  let cursor = openIndex + 1;
+  while (cursor < streamText.length) {
+    const step = readNextArrayPiece(streamText, cursor);
+    if (!step) return null;
+    cursor = step.nextIndex;
+    if (step.piece !== null) parts.push(step.piece);
+    if (step.ended) {
+      const after = skipSpaces(streamText, cursor);
+      if (streamText.startsWith("TJ", after) && parts.length > 0) {
+        return { text: parts.join(""), nextIndex: after + 2 };
+      }
+      return { text: null, nextIndex: cursor };
+    }
+  }
+  return null;
+}
+
 /** Scanner linear O(N) de operadores `Tj` e `TJ` dentro de um content stream PDF. */
 function extractTextFromContentStream(streamText: string, budgetChars: number): string {
   const chunks: string[] = [];
   let charCount = 0;
-
   let i = 0;
-  const len = streamText.length;
-  while (i < len && charCount < budgetChars) {
+
+  while (i < streamText.length && charCount < budgetChars) {
     const ch = streamText[i];
-
-    if (ch === "(") {
-      const parsed = readBalancedParen(streamText, i);
-      if (!parsed) break;
-      const after = skipSpaces(streamText, parsed.nextIndex);
-      if (streamText.startsWith("Tj", after)) {
-        const decoded = decodePdfLiteral(parsed.value);
-        chunks.push(decoded);
-        charCount += decoded.length + 1;
-        i = after + 2;
-        continue;
-      }
-      i = parsed.nextIndex;
+    const isStringToken = ch === "(" || (ch === "<" && streamText[i + 1] !== "<");
+    if (!isStringToken && ch !== "[") {
+      i += 1;
       continue;
     }
-
-    if (ch === "<" && streamText[i + 1] !== "<") {
-      const close = streamText.indexOf(">", i + 1);
-      if (close === -1) break;
-      const after = skipSpaces(streamText, close + 1);
-      if (streamText.startsWith("Tj", after)) {
-        const decoded = decodeHexString(streamText.slice(i + 1, close));
-        chunks.push(decoded);
-        charCount += decoded.length + 1;
-        i = after + 2;
-        continue;
-      }
-      i = close + 1;
-      continue;
+    const token = ch === "[" ? readTjArray(streamText, i) : readTjString(streamText, i);
+    if (!token) break;
+    if (token.text !== null) {
+      chunks.push(token.text);
+      charCount += token.text.length + 1;
     }
-
-    if (ch === "[") {
-      const parts: string[] = [];
-      let j = i + 1;
-      let closed = false;
-      while (j < len) {
-        const inner = streamText[j];
-        if (inner === "]") {
-          closed = true;
-          j += 1;
-          break;
-        }
-        if (inner === "(") {
-          const parsed = readBalancedParen(streamText, j);
-          if (!parsed) break;
-          parts.push(decodePdfLiteral(parsed.value));
-          j = parsed.nextIndex;
-          continue;
-        }
-        if (inner === "<" && streamText[j + 1] !== "<") {
-          const close = streamText.indexOf(">", j + 1);
-          if (close === -1) break;
-          parts.push(decodeHexString(streamText.slice(j + 1, close)));
-          j = close + 1;
-          continue;
-        }
-        j += 1;
-      }
-      if (!closed) break;
-      const after = skipSpaces(streamText, j);
-      if (streamText.startsWith("TJ", after) && parts.length > 0) {
-        const joined = parts.join("");
-        chunks.push(joined);
-        charCount += joined.length + 1;
-        i = after + 2;
-        continue;
-      }
-      i = j;
-      continue;
-    }
-
-    i += 1;
+    i = token.nextIndex;
   }
 
   return chunks.join(" ");
