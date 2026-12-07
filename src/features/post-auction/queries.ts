@@ -232,6 +232,7 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
 
   const currentResults = await db.result.findMany({
     where: { ownerId: user.id, id: { in: wonRows.map((row) => row.id) } },
+    orderBy: { lotId: "asc" },
     select: {
       lotId: true,
       personalOutcome: true,

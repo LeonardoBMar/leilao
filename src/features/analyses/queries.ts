@@ -299,6 +299,7 @@ export async function getCalibration(): Promise<CalibrationItem[]> {
 
   const current = await db.result.findMany({
     where: { ownerId: user.id, id: { in: eligibleRows.map((row) => row.id) } },
+    orderBy: { lotId: "asc" },
     select: {
       lotId: true,
       outcome: true,
