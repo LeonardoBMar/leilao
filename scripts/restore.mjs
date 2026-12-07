@@ -92,6 +92,8 @@ async function openBackupSource(backupDir) {
       let buffered = "";
       try {
         for await (const chunk of input) {
+          // Calcula SHA-256 diretamente sobre os bytes descomprimidos brutos (paridade byte-a-byte com backup.mjs).
+          hash.update(chunk);
           buffered += decoder.write(chunk);
           let newlineIndex = buffered.indexOf("\n");
           while (newlineIndex >= 0) {
@@ -99,7 +101,6 @@ async function openBackupSource(backupDir) {
             buffered = buffered.slice(newlineIndex + 1);
             const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
             if (line !== "") {
-              hash.update(`${line}\n`, "utf8");
               seen += 1;
               yield JSON.parse(line);
             }
@@ -109,7 +110,6 @@ async function openBackupSource(backupDir) {
         buffered += decoder.end();
         const trailing = buffered.endsWith("\r") ? buffered.slice(0, -1) : buffered;
         if (trailing !== "") {
-          hash.update(`${trailing}\n`, "utf8");
           seen += 1;
           yield JSON.parse(trailing);
         }
