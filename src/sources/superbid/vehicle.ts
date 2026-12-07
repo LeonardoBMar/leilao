@@ -36,6 +36,34 @@ type Labeled = {
 const LABEL =
   /(?:^|\s)(ANO[A-Z ./]*|MARCA|MODELO|VEICULO|QUILOMETRAGEM[A-Z ]*|KM|COR|COMBUSTIVEL)(?: D[OA] VEICULO)?\s*\.?:\s*(.*)$/;
 
+const SIMPLE_LABELED_KEYS: Readonly<Record<string, "brand" | "vehicle" | "color" | "fuel">> = {
+  MARCA: "brand",
+  VEICULO: "vehicle",
+  COR: "color",
+  COMBUSTIVEL: "fuel",
+};
+
+function applyLabeledField(found: Labeled, label: string, value: string): void {
+  if (label.startsWith("ANO")) {
+    const years = yearsOf(value);
+    if (years.manufactureYear !== null) found.yearPair ??= years;
+    else found.year ??= years.modelYear;
+    return;
+  }
+  if (label === "MODELO") {
+    const year = /^\d{4}$/.test(value) ? toYear(value) : null;
+    if (year !== null) found.modelYear ??= year;
+    else found.model ??= value;
+    return;
+  }
+  if (label.startsWith("QUILOMETRAGEM") || label === "KM") {
+    found.mileageKm ??= parseMileageKm(value);
+    return;
+  }
+  const key = SIMPLE_LABELED_KEYS[label];
+  if (key) found[key] ??= value;
+}
+
 function labeledOf(lines: readonly string[]): Labeled {
   const found: Labeled = {
     brand: null,
@@ -55,19 +83,7 @@ function labeledOf(lines: readonly string[]): Labeled {
     // "Marca: IVECO." — pontuação no fim não é parte do valor.
     const value = nonEmpty(match?.[2]?.replace(/[.;,\s]+$/, ""));
     if (!label || value === null) continue;
-    if (label.startsWith("ANO")) {
-      const years = yearsOf(value);
-      if (years.manufactureYear !== null) found.yearPair ??= years;
-      else found.year ??= years.modelYear;
-    } else if (label === "MODELO") {
-      const year = /^\d{4}$/.test(value) ? toYear(value) : null;
-      if (year !== null) found.modelYear ??= year;
-      else found.model ??= value;
-    } else if (label === "MARCA") found.brand ??= value;
-    else if (label === "VEICULO") found.vehicle ??= value;
-    else if (label.startsWith("QUILOMETRAGEM") || label === "KM") found.mileageKm ??= parseMileageKm(value);
-    else if (label === "COR") found.color ??= value;
-    else if (label === "COMBUSTIVEL") found.fuel ??= value;
+    applyLabeledField(found, label, value);
   }
   return found;
 }
