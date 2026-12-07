@@ -1,8 +1,8 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildEstimateIndex } from "@/domain/listings/estimates";
-import { cents } from "@/domain/money";
+import { bps, cents } from "@/domain/money";
 import type * as ApiAuthModule from "@/server/api-auth";
 
 const mockAuthenticateBearer = vi.fn();
@@ -175,5 +175,148 @@ describe("API v1 contract tests (ARCHITECTURE §17)", () => {
     expect(spec.paths["/api/v1/lots/import"]).toBeDefined();
     expect(spec.paths["/api/v1/market/evaluate"]).toBeDefined();
     expect(spec.components.schemas.ImportLotRequest).toBeDefined();
+  });
+
+  it("POST /api/v1/lots/import trata 401, 429 com Retry-After, 400 JSON malformado, 413 em stream e 500 interno", async () => {
+    // 401 falha de autenticacao
+    mockAuthenticateBearer.mockResolvedValueOnce({
+      ok: false,
+      response: NextResponse.json({ error: { code: "unauthorized", message: "Token inválido." } }, { status: 401 }),
+    });
+    const unauth = await postImportLot(new NextRequest("http://localhost/api/v1/lots/import", { method: "POST" }));
+    expect(unauth.status).toBe(401);
+
+    // 400 JSON malformado
+    const malformed = await postImportLot(
+      new NextRequest("http://localhost/api/v1/lots/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{ json invalido",
+      }),
+    );
+    expect(malformed.status).toBe(400);
+    expect((await malformed.json()).error.code).toBe("invalid_request");
+
+    // 413 stream > 64 KB sem Content-Length
+    const bigStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(40_000).fill(97));
+        controller.enqueue(new Uint8Array(40_000).fill(97));
+        controller.close();
+      },
+    });
+    const streamTooLarge = await postImportLot(
+      new NextRequest("http://localhost/api/v1/lots/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: bigStream,
+        duplex: "half",
+      }),
+    );
+    expect(streamTooLarge.status).toBe(413);
+    expect((await streamTooLarge.json()).error.code).toBe("payload_too_large");
+
+    // 500 erro inesperado na importacao (suprime log esperado no console.error)
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockImportExternalLotForOwner.mockRejectedValueOnce(new Error("DB offline"));
+    const internalErr = await postImportLot(
+      new NextRequest("http://localhost/api/v1/lots/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          auctioneer: "Superbid",
+          lotNumber: "77",
+          brand: "FIAT",
+          model: "STRADA",
+          modelYear: 2023,
+        }),
+      }),
+    );
+    expect(internalErr.status).toBe(500);
+    expect((await internalErr.json()).error.code).toBe("internal_error");
+    errSpy.mockRestore();
+
+    // 429 rate limit (> 20 req/min para o mesmo usuario)
+    const rateUserId = crypto.randomUUID();
+    mockAuthenticateBearer.mockResolvedValue({ ok: true, user: { id: rateUserId, email: "rate@example.com" } });
+    for (let i = 0; i < 20; i++) {
+      await postImportLot(new NextRequest("http://localhost/api/v1/lots/import", { method: "POST" }));
+    }
+    const rateLimited = await postImportLot(new NextRequest("http://localhost/api/v1/lots/import", { method: "POST" }));
+    expect(rateLimited.status).toBe(429);
+    expect(Number(rateLimited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await rateLimited.json()).error.code).toBe("rate_limited");
+  });
+
+  it("POST /api/v1/lots/import mapeia campos opcionais e fallback de auctionName", async () => {
+    const ownerId = crypto.randomUUID();
+    mockAuthenticateBearer.mockResolvedValue({ ok: true, user: { id: ownerId, email: "map@example.com" } });
+    mockImportExternalLotForOwner.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        auctionId: "auc-2",
+        lotId: "lot-2",
+        analysisId: "ana-2",
+        maxBidCents: cents(5_200_000),
+        isViable: true,
+        fipeCents: cents(8_000_000),
+        marketBand: null,
+      },
+    });
+
+    const startsAt = "2026-12-20T13:00:00.000Z";
+    const res = await postImportLot(
+      new NextRequest("http://localhost/api/v1/lots/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          auctioneer: "Sodré Santoro",
+          lotNumber: "45",
+          brand: "HONDA",
+          model: "HR-V",
+          vehicleVersion: "EXL 1.8",
+          manufactureYear: 2020,
+          modelYear: 2021,
+          mileageKm: 42_000,
+          fuel: "Flex",
+          damageLevel: "small",
+          isMotorcycle: false,
+          currentBidCents: 3_500_000,
+          commissionRateBps: 500,
+          otherFeesCents: 120_000,
+          fipeValueCents: 8_000_000,
+          city: "Campinas",
+          state: "SP",
+          startsAt,
+          notes: "Com chave",
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    expect(mockImportExternalLotForOwner).toHaveBeenCalledWith(ownerId, {
+      auctioneer: "Sodré Santoro",
+      auctionName: "Sodré Santoro (API)",
+      lotNumber: "45",
+      brand: "HONDA",
+      model: "HR-V",
+      vehicleVersion: "EXL 1.8",
+      manufactureYear: 2020,
+      modelYear: 2021,
+      mileageKm: 42_000,
+      fuel: "Flex",
+      damageLevel: "small",
+      isMotorcycle: false,
+      currentBidCents: cents(3_500_000),
+      commissionRateBps: bps(500),
+      otherFeesCents: cents(120_000),
+      fipeValueCents: cents(8_000_000),
+      fipeRefMonth: null,
+      city: "Campinas",
+      state: "SP",
+      startsAt: new Date(startsAt),
+      lotUrl: null,
+      notes: "Com chave",
+    });
   });
 });
