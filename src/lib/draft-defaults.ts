@@ -187,6 +187,34 @@ export function draftDefaults(
   };
 }
 
+function saleValueNoteLine(fipe: DefaultsInput["fipe"], basis: DefaultAssumptions["basis"]): string {
+  if (fipe === null) return "Valor de venda e reparos: sem FIPE. Informe a FIPE e use “Estimar a partir da FIPE”.";
+  if (basis.saleDiscount === null)
+    return "Valor de venda e reparos: sucata, sem valor de venda padrão. Informe os dois.";
+  return `Valor de venda: FIPE ${formatBRL(fipe)} − ${formatBps(basis.saleDiscount)} (${DAMAGE_LABELS[basis.condition]}).`;
+}
+
+function transportNoteLine(
+  basis: DefaultAssumptions["basis"],
+  fromListing: string,
+  overrides?: UserDefaultOverrides | null,
+): string {
+  if (basis.transport === "listing") return `Transporte: remoção ${fromListing}.`;
+  const towBase = overrides?.towBase ?? DEFAULT_COSTS.towBase;
+  const towPerKm = overrides?.towPerKm ?? DEFAULT_COSTS.towPerKm;
+  const towUnknown = overrides?.towUnknownDistance ?? DEFAULT_COSTS.towUnknownDistance;
+  if (basis.transport === "distance" && basis.roadKm === 0) {
+    return `Transporte: pátio no mesmo município, só a saída do guincho (${formatBRL(towBase)}).`;
+  }
+  if (basis.transport === "distance" && basis.roadKm !== null) {
+    return (
+      `Transporte: guincho ${formatBRL(towBase)} + ${formatBRL(towPerKm)}/km × ` +
+      `${basis.roadKm} km de estrada estimados até o pátio.`
+    );
+  }
+  return `Transporte: local do pátio desconhecido, guincho padrão ${formatBRL(towUnknown)}.`;
+}
+
 function defaultsNote(
   input: DefaultsInput,
   defaults: DefaultAssumptions,
@@ -197,27 +225,13 @@ function defaultsNote(
   const vehicle = input.isMotorcycle ? "moto" : "carro";
   const fromListing = sourceName === null ? "do anúncio" : `do anúncio no ${sourceName}`;
   const docDefault = overrides?.documentationCost ?? DEFAULT_COSTS.documentation;
-  const towBase = overrides?.towBase ?? DEFAULT_COSTS.towBase;
-  const towPerKm = overrides?.towPerKm ?? DEFAULT_COSTS.towPerKm;
-  const towUnknown = overrides?.towUnknownDistance ?? DEFAULT_COSTS.towUnknownDistance;
   const lines = [
-    input.fipe === null
-      ? "Valor de venda e reparos: sem FIPE. Informe a FIPE e use “Estimar a partir da FIPE”."
-      : basis.saleDiscount === null
-        ? "Valor de venda e reparos: sucata, sem valor de venda padrão. Informe os dois."
-        : `Valor de venda: FIPE ${formatBRL(input.fipe)} − ${formatBps(basis.saleDiscount)} (${DAMAGE_LABELS[basis.condition]}).`,
+    saleValueNoteLine(input.fipe, basis),
     basis.repairRate === null ? null : `Reparos: ${repairText(input, basis.repairRate)}.`,
     basis.documentation === "listing"
       ? `Documentação: despachante ${fromListing}.`
       : `Documentação: padrão ${formatBRL(docDefault)}.`,
-    basis.transport === "listing"
-      ? `Transporte: remoção ${fromListing}.`
-      : basis.transport === "distance" && basis.roadKm === 0
-        ? `Transporte: pátio no mesmo município, só a saída do guincho (${formatBRL(towBase)}).`
-        : basis.transport === "distance" && basis.roadKm !== null
-          ? `Transporte: guincho ${formatBRL(towBase)} + ${formatBRL(towPerKm)}/km × ` +
-            `${basis.roadKm} km de estrada estimados até o pátio.`
-          : `Transporte: local do pátio desconhecido, guincho padrão ${formatBRL(towUnknown)}.`,
+    transportNoteLine(basis, fromListing, overrides),
     `Pneus e revisão: padrão para ${vehicle}.`,
     basis.otherFees === "listing"
       ? `Outras taxas: depósito, vistoria e outras ${fromListing}.`
