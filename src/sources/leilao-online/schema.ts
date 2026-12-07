@@ -27,3 +27,8 @@ export const leilaoOnlineRawSchema = z.object({
   category: z.object({ id: z.string(), name: z.string() }).nullable(),
 });
 export type LeilaoOnlineRaw = z.infer<typeof leilaoOnlineRawSchema>;
+
+export function readLeilaoOnlineRaw(raw: unknown): LeilaoOnlineRaw | null {
+  const parsed = leilaoOnlineRawSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}

@@ -1,19 +1,21 @@
+import { createRunCache } from "../shared/cache";
 import type { Discovery, SourceAdapter, SourceHttp } from "../types";
 import {
-  buildLeilaoOnlineListing,
-  isLeilaoOnlineLotPage,
   LEILAO_ONLINE_BASE_URL,
   LEILAO_ONLINE_CATEGORY_URL,
   LEILAO_ONLINE_NAME,
   leilaoOnlineAuctionUrl,
-  leilaoOnlineDetailsFromRaw,
   leilaoOnlineListingUrl,
   parseLeilaoOnlineAuctionPage,
   parseLeilaoOnlineCategory,
+} from "./discover";
+import {
+  buildLeilaoOnlineListing,
+  isLeilaoOnlineLotPage,
+  leilaoOnlineDetailsFromRaw,
   parseLeilaoOnlineLotPage,
-  readLeilaoOnlineRaw,
 } from "./parse";
-import type { LeilaoOnlineRaw } from "./schema";
+import { type LeilaoOnlineRaw, readLeilaoOnlineRaw } from "./schema";
 
 /** Teto de páginas por lista (20 lotes cada), contra uma paginação que não termina. */
 const MAX_PAGES = 20;
@@ -29,15 +31,7 @@ type RunCache = { category: Promise<Outcome<string[]>> | null; auctions: Map<str
  * A falha de uma lista também fica guardada: o lote segue sem categoria, sem repetir os pedidos, e a próxima execução
  * tenta de novo. A memória fica presa ao `SourceHttp` da execução e some com ele.
  */
-const caches = new WeakMap<SourceHttp, RunCache>();
-
-function cacheOf(http: SourceHttp): RunCache {
-  const existing = caches.get(http);
-  if (existing) return existing;
-  const created: RunCache = { category: null, auctions: new Map() };
-  caches.set(http, created);
-  return created;
-}
+const cacheOf = createRunCache<RunCache>(() => ({ category: null, auctions: new Map() }));
 
 /**
  * Leilão Online (leilaoonline.com.br, leiloeiros da JUCESP): quinta fonte (docs/PLANO-COLETA.md §2.9, D-50). HTML do
