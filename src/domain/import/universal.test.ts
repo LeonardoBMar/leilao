@@ -149,4 +149,68 @@ describe("parseExternalLot", () => {
     });
     expect(ldMalformed.currentBidCents).toBeNull();
   });
+
+  it("detecta Freitas por URL ou texto e suporta og:url e fallback de <title>", () => {
+    const byUrl = parseExternalLot({
+      url: "https://www.freitasleiloeiro.com.br/lotes/detalhes/881",
+      content: `
+        <html>
+          <head>
+            <title>FIAT STRADA ENDURANCE 1.4 2022 - Freitas Leiloeiro</title>
+            <meta property="og:url" content="https://www.freitasleiloeiro.com.br/lotes/detalhes/881" />
+          </head>
+          <body>Lance inicial: R$ 41.000,00</body>
+        </html>
+      `,
+    });
+    expect(byUrl.parserId).toBe("freitas");
+    expect(byUrl.auctioneer).toBe("Freitas Leiloeiro");
+    expect(byUrl.brand).toBe("FIAT");
+    expect(byUrl.model).toBe("STRADA ENDURANCE");
+    expect(byUrl.modelYear).toBe(2022);
+    expect(byUrl.currentBidCents).toBe(cents(4_100_000));
+
+    const byText = parseExternalLot({
+      content: "Freitas Leiloeiro Oficial · RENAULT KWID ZEN 2021 · Lote #A-12 · Ribeirao Preto - SP",
+    });
+    expect(byText.parserId).toBe("freitas");
+    expect(byText.lotNumber).toBe("A-12");
+    expect(byText.city).toBe("Ribeirao Preto");
+    expect(byText.state).toBe("SP");
+  });
+
+  it("extrai todos os combustíveis, níveis de dano, comissão, taxa e quilometragem", () => {
+    expect(parseExternalLot({ content: "TOYOTA COROLLA 2022 Hibrido" }).fuel).toBe("Híbrido");
+    expect(parseExternalLot({ content: "BYD DOLPHIN 2024 Eletrico" }).fuel).toBe("Elétrico");
+    expect(parseExternalLot({ content: "FORD RANGER 2021 Diesel" }).fuel).toBe("Diesel");
+    expect(parseExternalLot({ content: "FIAT UNO 2015 Etanol" }).fuel).toBe("Etanol");
+    expect(parseExternalLot({ content: "VW GOL 2019 GNV" }).fuel).toBe("GNV");
+
+    expect(parseExternalLot({ content: "FIAT ARGO 2022 Pequena Monta" }).damageLevel).toBe("small");
+    expect(parseExternalLot({ content: "FIAT ARGO 2022 Grande Monta" }).damageLevel).toBe("large");
+    expect(parseExternalLot({ content: "FIAT ARGO 2022 Circulacao vedada" }).damageLevel).toBe("salvage");
+    expect(parseExternalLot({ content: "FIAT ARGO 2022 Baixa definitiva" }).damageLevel).toBe("salvage");
+
+    const feesAndKm = parseExternalLot({
+      content: `
+        CHEVROLET ONIX LT 2021
+        125.400 km · 5% de comissão · Despesas operacionais? Não: Taxa de logística: R$ 950,00
+        Localização: Belo Horizonte/MG · 15/12/2026 às 09:30
+      `,
+    });
+    expect(feesAndKm.mileageKm).toBe(125_400);
+    expect(feesAndKm.commissionRateBps).toBe(bps(500));
+    expect(feesAndKm.otherFeesCents).toBe(cents(95_000));
+    expect(feesAndKm.city).toBe("Belo Horizonte");
+    expect(feesAndKm.state).toBe("MG");
+    expect(feesAndKm.startsAtIso).toBe("2026-12-15T12:30:00.000Z");
+  });
+
+  it("registra o comportamento atual de entidades HTML nomeadas e numéricas no importador", () => {
+    const parsed = parseExternalLot({
+      content: "Ve&iacute;culo &#x46;&#73;&#65;&#84; UNO 2020 &amp; Cia &ccedil;&atilde;o",
+    });
+    expect(parsed.brand).toBe("FIAT");
+    expect(parsed.notes).toContain("Veículo FIAT UNO 2020 & Cia ção");
+  });
 });
