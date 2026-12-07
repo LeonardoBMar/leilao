@@ -1,3 +1,4 @@
+import { decodeHtmlEntities, stripHtmlToText } from "@/domain/html";
 import type { DamageLevel } from "@/domain/listings/condition";
 import type { PriceEstimate } from "@/domain/listings/estimates";
 import type { MarketValueOrigin } from "@/domain/listings/market-value";
@@ -210,79 +211,6 @@ function normalizeUrl(raw: string | null | undefined): string | null {
   } catch {
     return null;
   }
-}
-
-const NAMED_ENTITIES: Record<string, string> = {
-  nbsp: " ",
-  amp: "&",
-  quot: '"',
-  apos: "'",
-  lt: "<",
-  gt: ">",
-  aacute: "á",
-  agrave: "à",
-  atilde: "ã",
-  acirc: "â",
-  eacute: "é",
-  ecirc: "ê",
-  iacute: "í",
-  oacute: "ó",
-  otilde: "õ",
-  ocirc: "ô",
-  uacute: "ú",
-  ccedil: "ç",
-  Aacute: "Á",
-  Atilde: "Ã",
-  Acirc: "Â",
-  Eacute: "É",
-  Ecirc: "Ê",
-  Iacute: "Í",
-  Oacute: "Ó",
-  Otilde: "Õ",
-  Ocirc: "Ô",
-  Uacute: "Ú",
-  Ccedil: "Ç",
-  ordm: "º",
-  deg: "°",
-};
-
-function decodeHtmlEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
-    if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      const code = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
-    }
-    if (entity.startsWith("#")) {
-      const code = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
-    }
-    return NAMED_ENTITIES[entity] ?? full;
-  });
-}
-
-/** Remove tags HTML de forma linear (inclusive `<script>`/`<style>` truncados) preservando texto útil. */
-function stripHtmlToText(input: string): string {
-  if (!input.includes("<")) return decodeHtmlEntities(input);
-  const withoutScripts = input
-    .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi, " ")
-    .replace(/<style\b[^>]*>[\s\S]*?(?:<\/style\s*>|$)/gi, " ");
-  let out = "";
-  let inTag = false;
-  for (let i = 0; i < withoutScripts.length; i += 1) {
-    const ch = withoutScripts[i];
-    if (ch === "<") {
-      inTag = true;
-      out += " ";
-    } else if (ch === ">") {
-      inTag = false;
-    } else if (!inTag) {
-      out += ch;
-    }
-  }
-  return decodeHtmlEntities(out)
-    .replace(/[ \t]+/g, " ")
-    .replace(/\r?\n\s*\r?\n+/g, "\n")
-    .trim();
 }
 
 type StructuredMeta = {

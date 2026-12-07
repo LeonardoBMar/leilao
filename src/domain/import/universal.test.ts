@@ -213,4 +213,11 @@ describe("parseExternalLot", () => {
     expect(parsed.brand).toBe("FIAT");
     expect(parsed.notes).toContain("Veículo FIAT UNO 2020 & Cia ção");
   });
+
+  it("decodifica entidades combinatórias como &Agrave; e &ordf; após unificação em domain/html.ts", () => {
+    const parsed = parseExternalLot({
+      content: "<p>FIAT UNO 2020 &middot; 1&ordf; pra&ccedil;a &Agrave;s 10h</p>",
+    });
+    expect(parsed.notes).toContain("1ª praça Às 10h");
+  });
 });
