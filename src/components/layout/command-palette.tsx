@@ -15,14 +15,17 @@ import {
   recordRecent,
   subscribeRecents,
 } from "./command-palette-recents";
-import { getCommandItemsServerSnapshot, getCommandItemsSnapshot, subscribeCommandItems } from "./command-palette-store";
+import {
+  getCommandItemsServerSnapshot,
+  getCommandItemsSnapshot,
+  getCommandOpenServerSnapshot,
+  getCommandOpenSnapshot,
+  setCommandPaletteOpen,
+  subscribeCommandItems,
+  subscribeCommandOpen,
+} from "./command-palette-store";
 import { setGuideDialogOpen } from "./guide-dialog-store";
 import { useIsMac } from "./use-is-mac";
-
-type CommandPaletteProps = {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-};
 
 /** Registra navegações por links comuns (sidebar/dashboard/lotes acompanhados) no histórico de Recentes da paleta. */
 function RecordPathnameRecent() {
@@ -55,11 +58,12 @@ function RecordPathnameRecent() {
  * Paleta de salto rápido (`⌘K` / `Ctrl+K`).
  * Sem animação de entrada/saída (emil-design-eng: ações de teclado frequentes devem ser instantâneas).
  */
-export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
+export function CommandPalette() {
   const router = useRouter();
   const listboxId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const isMac = useIsMac();
+  const open = useSyncExternalStore(subscribeCommandOpen, getCommandOpenSnapshot, getCommandOpenServerSnapshot);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const recents = useSyncExternalStore(subscribeRecents, getRecentsSnapshot, getRecentsServerSnapshot);
@@ -90,25 +94,28 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       if (event.altKey || event.shiftKey) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (open) {
+        if (getCommandOpenSnapshot()) {
           setQuery("");
           setSelectedIndex(0);
+          setCommandPaletteOpen(false);
         } else {
           setGuideDialogOpen(false);
+          setCommandPaletteOpen(true);
         }
-        onOpenChange(!open);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onOpenChange]);
+  }, []);
 
   function handleOpenChange(next: boolean) {
     if (!next) {
       setQuery("");
       setSelectedIndex(0);
+    } else {
+      setGuideDialogOpen(false);
     }
-    onOpenChange(next);
+    setCommandPaletteOpen(next);
   }
 
   function activateDestination(destination: CommandDestination) {

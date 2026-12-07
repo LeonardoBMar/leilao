@@ -22,7 +22,12 @@ import { cn } from "@/lib/utils";
 
 import { Brand } from "./brand";
 import { CommandPalette } from "./command-palette";
-import { getCommandItemsServerSnapshot, getCommandItemsSnapshot, subscribeCommandItems } from "./command-palette-store";
+import {
+  getCommandItemsServerSnapshot,
+  getCommandItemsSnapshot,
+  setCommandPaletteOpen,
+  subscribeCommandItems,
+} from "./command-palette-store";
 import { GlobalGuideDialog } from "./global-guide-dialog";
 import { setGuideDialogOpen } from "./guide-dialog-store";
 import { HideOnDashboard } from "./hide-on-dashboard";
@@ -204,7 +209,6 @@ export function AppShell({
 }: AppShellProps) {
   const collapsed = useSyncExternalStore(subscribeSidebar, getSidebarSnapshot, getSidebarServerSnapshot);
   const isMac = useIsMac();
-  const [commandOpen, setCommandOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [sidebarFade, setSidebarFade] = useState({ top: false, bottom: false });
   const [sidebarTransitionReady, setSidebarTransitionReady] = useState(false);
@@ -380,7 +384,7 @@ export function AppShell({
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={() => setCommandOpen(true)}
+                onClick={() => setCommandPaletteOpen(true)}
                 aria-label={isMac ? "Ir para tela ou buscar (⌘K)" : "Ir para tela ou buscar (Ctrl+K)"}
                 aria-keyshortcuts="Control+K Meta+K"
                 className={cn(
@@ -472,7 +476,7 @@ export function AppShell({
                 type="button"
                 variant="ghost"
                 size="icon"
-                onClick={() => setCommandOpen(true)}
+                onClick={() => setCommandPaletteOpen(true)}
                 aria-label={isMac ? "Ir para tela ou buscar (⌘K)" : "Ir para tela ou buscar (Ctrl+K)"}
                 aria-keyshortcuts="Control+K Meta+K"
                 className="size-10 text-muted hover:text-foreground sm:h-9 sm:w-auto sm:gap-1.5 sm:px-2.5 lg:hidden pointer-coarse:h-11 pointer-coarse:min-w-11"
@@ -518,7 +522,7 @@ export function AppShell({
         <ResetCanvasScrollOnNavigate canvasRef={canvasRef} />
       </Suspense>
       {commandItems}
-      <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
+      <CommandPalette />
       <GlobalGuideDialog />
     </div>
   );

@@ -15,6 +15,36 @@ const EMPTY_ITEMS: readonly QuickJumpItem[] = [];
 let currentItems: readonly QuickJumpItem[] = EMPTY_ITEMS;
 const listeners = new Set<() => void>();
 
+let commandOpen = false;
+const openListeners = new Set<() => void>();
+
+export function subscribeCommandOpen(listener: () => void) {
+  openListeners.add(listener);
+  return () => {
+    openListeners.delete(listener);
+  };
+}
+
+export function getCommandOpenSnapshot(): boolean {
+  return commandOpen;
+}
+
+export function getCommandOpenServerSnapshot(): boolean {
+  return false;
+}
+
+export function setCommandPaletteOpen(next: boolean) {
+  if (commandOpen === next) return;
+  commandOpen = next;
+  for (const listener of openListeners) {
+    listener();
+  }
+}
+
+export function toggleCommandPaletteOpen() {
+  setCommandPaletteOpen(!commandOpen);
+}
+
 export function subscribeCommandItems(listener: () => void) {
   listeners.add(listener);
   return () => {
