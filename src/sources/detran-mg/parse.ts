@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 import { EMPTY_CONDITION, type ListingCondition } from "@/domain/listings/condition";
 import { normalizePlaceName } from "@/domain/listings/place";
 import type { ListingInput, ListingStatus } from "@/domain/listings/types";
@@ -7,11 +5,32 @@ import { type Cents, parseBRL } from "@/domain/money";
 import { err, ok, type Result } from "@/lib/result";
 
 import { DETRAN_MG_IMAGE_ORIGIN } from "../image-origins";
+import { filterOriginUrls, parseIsoDate } from "../shared/coerce";
 import { splitDetranVehicle } from "../shared/detran-vehicle";
-import { decodeHtmlEntities, htmlToLines, nonEmpty, parseYear as toYear } from "../shared/extract";
+import {
+  decodeHtmlEntities,
+  htmlToLines,
+  nonEmpty,
+  parseBrasiliaDateTime,
+  parseJson,
+  parseYear as toYear,
+} from "../shared/extract";
 import { categoryOfVehicle } from "../shared/vehicle-category";
 import type { ListingDetails, ParseError } from "../types";
-import { type DetranLiveLot, detranLiveLotSchema, detranLiveResponseSchema } from "./schema";
+import {
+  type DetranAuction,
+  type DetranCard,
+  type DetranLiveLot,
+  detranLiveLotSchema,
+  detranLiveResponseSchema,
+  type DetranPage,
+  type DetranRaw,
+  detranRawSchema,
+  type LiveSnapshot,
+  readDetranRaw,
+} from "./schema";
+
+export { type DetranAuction, type DetranCard, type DetranPage, type DetranRaw, detranRawSchema, readDetranRaw };
 
 export const DETRAN_MG_BASE_URL = "https://leilao.detran.mg.gov.br";
 export const DETRAN_MG_NAME = "Detran-MG";
@@ -45,7 +64,7 @@ export const detranLiveUrl = (lotIds: readonly string[]) =>
 /** `closesAt`: "Encerramento" do cartão do leilão (ISO, horário de Brasília), quando o cartão traz. */
 export type DetranAuctionRef = { id: string; year: string; closesAt: string | null };
 
-const CLOSES_AT = /Encerramento:\s*(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})/g;
+const CLOSES_AT = /Encerramento:\s*(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2})/g;
 
 /**
  * Leilões da página inicial (`/lotes/lista-lotes/{id}/{ano}`), sem repetição: os abertos e os finalizados há poucos
@@ -65,38 +84,8 @@ export function parseDetranHome(html: string): DetranAuctionRef[] {
 
 function lastClosesAt(text: string): string | null {
   const match = [...text.matchAll(CLOSES_AT)].at(-1);
-  if (!match) return null;
-  const [, day, month, year, hour, minute] = match;
-  const date = new Date(`${year}-${month}-${day}T${hour}:${minute}:00-03:00`);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  return match?.[1] ? (parseBrasiliaDateTime(match[1])?.toISOString() ?? null) : null;
 }
-
-/** O que a lista do leilão diz de cada lote. `vehicle` é "MARCA/MODELO" (sem o ano), quando o site informa. */
-const cardSchema = z.object({
-  lotId: z.string(),
-  lotNumber: z.string(),
-  condition: z.string().nullable(),
-  vehicle: z.string().nullable(),
-  year: z.number().int().nullable(),
-  value: z.string().nullable(),
-  photo: z.string().nullable(),
-});
-export type DetranCard = z.infer<typeof cardSchema>;
-
-const auctionSchema = z.object({
-  id: z.string(),
-  /** Número do leilão para o público ("Leilão 1875"), diferente do id interno da URL. */
-  number: z.string().nullable(),
-  city: z.string().nullable(),
-  /** Pátio, já sem CPF ou CNPJ (o site às vezes escreve o documento de quem mantém o pátio). */
-  yard: z.string().nullable(),
-  /**
-   * Encerramento do leilão, da página inicial; ou, para leilão já fora dela quando o lote foi visto encerrado sem fim
-   * observado, a hora dessa leitura (aproximação). É o fim do lote quando a consulta de situação nunca deu o tempo.
-   */
-  closesAt: z.iso.datetime().nullish(),
-});
-export type DetranAuction = z.infer<typeof auctionSchema>;
 
 export type DetranAuctionPage = { auction: DetranAuction; cards: DetranCard[]; lastPage: number };
 
@@ -149,10 +138,6 @@ function parseCard(block: string): DetranCard | null {
   };
 }
 
-/** Ficha do lote ("Informações Adicionais") e fotos. Lote encerrado perde fotos e anos (o site mostra "-"). */
-const pageSchema = z.object({ fields: z.record(z.string(), z.string()), photos: z.array(z.string()) });
-export type DetranPage = z.infer<typeof pageSchema>;
-
 export function parseDetranLotPage(html: string): DetranPage | null {
   if (!/Detalhes do lote/i.test(html)) return null;
   const fields: Record<string, string> = {};
@@ -170,12 +155,7 @@ export function parseDetranLotPage(html: string): DetranPage | null {
 
 /** Situação de vários lotes. Erro do site (`{"error": true}`) ou formato desconhecido viram `missing_data`. */
 export function parseDetranLive(json: string): Result<Map<string, DetranLiveLot>, ParseError> {
-  let data: unknown;
-  try {
-    data = JSON.parse(json);
-  } catch {
-    return err("missing_data");
-  }
+  const data = parseJson(json);
   const response = detranLiveResponseSchema.safeParse(data);
   if (!response.success || response.data.error === true) return err("missing_data");
   const lots = new Map<string, DetranLiveLot>();
@@ -185,35 +165,6 @@ export function parseDetranLive(json: string): Result<Map<string, DetranLiveLot>
     lots.set(id, lot.data);
   }
   return ok(lots);
-}
-
-/**
- * Dado bruto guardado em `listings.raw`. A revisita depois do fim parte dele: a lista do leilão sai do ar e a página do
- * lote perde fotos e anos, então só a situação é lida de novo (o coletor entrega o dado guardado, D-48).
- */
-const liveSnapshotSchema = z.object({
-  status: z.string(),
-  value: z.string().nullable(),
-  increment: z.string().nullable(),
-  /** Há arrematante (o site só mostra o documento mascarado; não guardamos nem isso). */
-  hasWinner: z.boolean(),
-  /** Fim calculado pelo tempo restante na última leitura com o lote aberto. */
-  endsAt: z.iso.datetime().nullable(),
-});
-type LiveSnapshot = z.infer<typeof liveSnapshotSchema>;
-
-export const detranRawSchema = z.object({
-  lotId: z.string(),
-  auction: auctionSchema,
-  card: cardSchema.nullable(),
-  page: pageSchema.nullable(),
-  live: liveSnapshotSchema,
-});
-export type DetranRaw = z.infer<typeof detranRawSchema>;
-
-export function readDetranRaw(raw: unknown): DetranRaw | null {
-  const parsed = detranRawSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
 }
 
 /** Retrato da consulta de situação. O fim só muda com o lote aberto; depois, vale o da última leitura. */
@@ -268,8 +219,6 @@ export function detranClosesAt(
   return live.endsAt === null && !OPEN_STATUSES.has(live.status) ? now.toISOString() : null;
 }
 
-const dateOf = (iso: string | null) => (iso === null ? null : new Date(iso));
-
 export function buildDetranListing(raw: DetranRaw, now: Date): ListingInput {
   const { lotId, auction, card, page, live } = raw;
   const field = (name: string) => page?.fields[name] ?? null;
@@ -311,7 +260,7 @@ export function buildDetranListing(raw: DetranRaw, now: Date): ListingInput {
     condition: conditionOf(conditionText),
     startsAt: null,
     // O fim observado do lote vale mais que o do leilão: os lotes encerram em sequência.
-    endsAt: dateOf(live.endsAt ?? auction.closesAt ?? null),
+    endsAt: parseIsoDate(live.endsAt ?? auction.closesAt ?? null),
     location: { yardName: auction.yard, city: auction.city, state: auction.city === null ? null : "MG", address: null },
     status,
     sourceStatus: live.status,
@@ -328,7 +277,7 @@ export function buildDetranListing(raw: DetranRaw, now: Date): ListingInput {
       inspectionFee: null,
       otherFees: null,
     },
-    photoUrls: photos.filter((url) => url.startsWith(`${DETRAN_MG_IMAGE_ORIGIN}/`)),
+    photoUrls: filterOriginUrls(photos, `${DETRAN_MG_IMAGE_ORIGIN}/`),
     raw,
   };
 }

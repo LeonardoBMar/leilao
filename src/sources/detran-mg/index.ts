@@ -1,3 +1,4 @@
+import { createRunCache } from "../shared/cache";
 import type { Discovery, SourceAdapter, SourceHttp } from "../types";
 import {
   buildDetranListing,
@@ -42,15 +43,7 @@ type RunCache = {
  * Início, listas e situação são lidos uma vez por execução e servem a todos os lotes (como na Freitas, D-40). A
  * memória fica presa ao `SourceHttp` da execução e some com ele.
  */
-const caches = new WeakMap<SourceHttp, RunCache>();
-
-function cacheOf(http: SourceHttp): RunCache {
-  const existing = caches.get(http);
-  if (existing) return existing;
-  const created: RunCache = { home: null, lists: new Map(), live: new Map() };
-  caches.set(http, created);
-  return created;
-}
+const cacheOf = createRunCache<RunCache>(() => ({ home: null, lists: new Map(), live: new Map() }));
 
 /**
  * Leilão do Detran-MG (leilao.detran.mg.gov.br): quarta fonte (docs/PLANO-COLETA.md §2.8, D-48). O próprio Detran
