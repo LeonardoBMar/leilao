@@ -180,8 +180,8 @@ export function parseCompareLotParams(raw: Readonly<Record<string, string | stri
   return { ids, ignoredCount };
 }
 
-/** Monta a URL tipada da matriz comparativa preservando a ordem única até `MAX_COMPARE_LOTS`. */
-export function compareLotsHref(lotIds: readonly string[]): Route {
+/** Deduplica IDs de lotes preservando a ordem até `MAX_COMPARE_LOTS` (D-103). */
+export function uniqueCompareLotIds(lotIds: readonly string[]): string[] {
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const id of lotIds) {
@@ -190,6 +190,12 @@ export function compareLotsHref(lotIds: readonly string[]): Route {
     unique.push(id);
     if (unique.length >= MAX_COMPARE_LOTS) break;
   }
+  return unique;
+}
+
+/** Monta a URL tipada da matriz comparativa preservando a ordem única até `MAX_COMPARE_LOTS`. */
+export function compareLotsHref(lotIds: readonly string[]): Route {
+  const unique = uniqueCompareLotIds(lotIds);
   if (unique.length === 0) return "/minhas-analises/comparar" as Route;
   return `/minhas-analises/comparar?lotes=${unique.join(",")}` as Route;
 }
