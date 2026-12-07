@@ -30,28 +30,90 @@ export type DnsLookupFn = (host: string) => Promise<readonly ResolvedAddress[]>;
 
 const ALLOWED_PORTS = new Set(["", "80", "443"]);
 
-function parseIpv4Octets(ip: string): [number, number, number, number] | null {
+function ipv4Cidr(a: number, b: number, c: number, d: number, prefixLen: number): readonly [number, number] {
+  const mask = (0xffff_ffff << (32 - prefixLen)) >>> 0;
+  const base = ((((a << 24) | (b << 16) | (c << 8) | d) >>> 0) & mask) >>> 0;
+  return [base, mask];
+}
+
+const PRIVATE_IPV4_CIDRS: readonly (readonly [number, number])[] = [
+  ipv4Cidr(0, 0, 0, 0, 8), // current network / unspecified
+  ipv4Cidr(10, 0, 0, 0, 8), // RFC 1918
+  ipv4Cidr(100, 64, 0, 0, 10), // CGNAT 100.64.0.0/10
+  ipv4Cidr(127, 0, 0, 0, 8), // loopback
+  ipv4Cidr(169, 254, 0, 0, 16), // link-local / cloud metadata
+  ipv4Cidr(172, 16, 0, 0, 12), // RFC 1918
+  ipv4Cidr(192, 0, 0, 0, 24), // IETF protocol assignments
+  ipv4Cidr(192, 0, 2, 0, 24), // TEST-NET-1
+  ipv4Cidr(192, 168, 0, 0, 16), // RFC 1918
+  ipv4Cidr(198, 18, 0, 0, 15), // benchmarking
+  ipv4Cidr(198, 51, 100, 0, 24), // TEST-NET-2
+  ipv4Cidr(203, 0, 113, 0, 24), // TEST-NET-3
+  ipv4Cidr(224, 0, 0, 0, 3), // multicast / reserved (224.0.0.0–255.255.255.255)
+];
+
+function isPrivateIpv4Uint32(ip: number): boolean {
+  const unsigned = ip >>> 0;
+  return PRIVATE_IPV4_CIDRS.some(([base, mask]) => (unsigned & mask) >>> 0 === base);
+}
+
+function parseIpv4Uint32(ip: string): number | null {
   const parts = ip.split(".");
   if (parts.length !== 4) return null;
   const nums = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : Number.NaN));
   if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0, nums[3] ?? 0];
+  const [a = 0, b = 0, c = 0, d = 0] = nums;
+  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
 }
 
-function isPrivateIpv4Octets(a: number, b: number, c: number): boolean {
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
-  if (a === 169 && b === 254) return true; // link-local / cloud metadata 169.254.0.0/16
-  if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
-  if (a === 192 && b === 0 && c === 0) return true; // IETF protocol assignments 192.0.0.0/24
-  if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1
-  if (a === 192 && b === 168) return true; // RFC 1918
-  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking 198.18.0.0/15
-  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
-  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
-  if (a >= 224) return true; // multicast / reserved
-  return false;
+const IPV6_ALL_MASK = (1n << 128n) - 1n;
+
+function hextetsToBigInt(hextets: readonly number[]): bigint {
+  let out = 0n;
+  for (const part of hextets) out = (out << 16n) | BigInt(part);
+  return out;
 }
+
+function ipv6Cidr(h0: number, h1: number, h2: number, prefixLen: number): readonly [bigint, bigint] {
+  const mask = (IPV6_ALL_MASK << BigInt(128 - prefixLen)) & IPV6_ALL_MASK;
+  const raw = (BigInt(h0) << 112n) | (BigInt(h1) << 96n) | (BigInt(h2) << 80n);
+  return [raw & mask, mask];
+}
+
+const PRIVATE_IPV6_CIDRS: readonly (readonly [bigint, bigint])[] = [
+  ipv6Cidr(0x0000, 0x0000, 0x0000, 96), // ::, ::1, deprecated ::/96
+  ipv6Cidr(0x0064, 0xff9b, 0x0000, 96), // NAT64 well-known
+  ipv6Cidr(0x0064, 0xff9b, 0x0001, 48), // NAT64 local-use
+  ipv6Cidr(0x0100, 0x0000, 0x0000, 64), // Discard-Only
+  ipv6Cidr(0x2001, 0x0000, 0x0000, 32), // Teredo
+  ipv6Cidr(0x2001, 0x0002, 0x0000, 48), // Benchmarking
+  ipv6Cidr(0x2001, 0x0db8, 0x0000, 32), // Documentation
+  ipv6Cidr(0xfc00, 0x0000, 0x0000, 7), // ULA fc00::/7
+  ipv6Cidr(0xfe80, 0x0000, 0x0000, 10), // Link-local fe80::/10
+  ipv6Cidr(0xfec0, 0x0000, 0x0000, 10), // Site-local fec0::/10
+  ipv6Cidr(0xff00, 0x0000, 0x0000, 8), // Multicast ff00::/8
+];
+
+const EMBEDDED_IPV4_PREFIXES: readonly { base: bigint; mask: bigint; shift: bigint }[] = [
+  // ::ffff:0:0/96 (IPv4-mapped)
+  {
+    base: 0x0000_0000_0000_0000_0000_ffff_0000_0000n,
+    mask: 0xffff_ffff_ffff_ffff_ffff_ffff_0000_0000n,
+    shift: 0n,
+  },
+  // ::ffff:0:0:0/96 (IPv4-translated)
+  {
+    base: 0x0000_0000_0000_0000_ffff_0000_0000_0000n,
+    mask: 0xffff_ffff_ffff_ffff_ffff_ffff_0000_0000n,
+    shift: 0n,
+  },
+  // 2002::/16 (6to4 com IPv4 embutido nos hextetos 1 e 2)
+  {
+    base: 0x2002_0000_0000_0000_0000_0000_0000_0000n,
+    mask: 0xffff_0000_0000_0000_0000_0000_0000_0000n,
+    shift: 80n,
+  },
+];
 
 /** Converte qualquer representação válida de IPv6 em 8 hextetos de 16 bits. */
 function parseIpv6Hextets(rawIp: string): number[] | null {
@@ -63,10 +125,10 @@ function parseIpv6Hextets(rawIp: string): number[] | null {
   // Converte sufixo IPv4 embutido (ex.: ::ffff:127.0.0.1) em 2 hextetos hex
   const lastColon = working.lastIndexOf(":");
   if (lastColon >= 0 && working.slice(lastColon + 1).includes(".")) {
-    const octets = parseIpv4Octets(working.slice(lastColon + 1));
-    if (!octets) return null;
-    const hi = ((octets[0] << 8) | octets[1]).toString(16);
-    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    const embedded = parseIpv4Uint32(working.slice(lastColon + 1));
+    if (embedded === null) return null;
+    const hi = ((embedded >>> 16) & 0xffff).toString(16);
+    const lo = (embedded & 0xffff).toString(16);
     working = `${working.slice(0, lastColon + 1)}${hi}:${lo}`;
   }
 
@@ -75,9 +137,8 @@ function parseIpv6Hextets(rawIp: string): number[] | null {
 
   const parseSide = (side: string): number[] | null => {
     if (side === "") return [];
-    const groups = side.split(":");
     const out: number[] = [];
-    for (const group of groups) {
+    for (const group of side.split(":")) {
       if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
       out.push(Number.parseInt(group, 16));
     }
@@ -86,73 +147,23 @@ function parseIpv6Hextets(rawIp: string): number[] | null {
 
   const left = parseSide(doubleColonParts[0] ?? "");
   if (!left) return null;
-
-  if (doubleColonParts.length === 1) {
-    return left.length === 8 ? left : null;
-  }
+  if (doubleColonParts.length === 1) return left.length === 8 ? left : null;
 
   const right = parseSide(doubleColonParts[1] ?? "");
   if (!right) return null;
   const missing = 8 - (left.length + right.length);
-  if (missing < 1) return null;
-
-  return [...left, ...Array<number>(missing).fill(0), ...right];
+  return missing < 1 ? null : [...left, ...Array<number>(missing).fill(0), ...right];
 }
 
-function isEmbeddedIpv4Private(hi: number, lo: number): boolean {
-  return isPrivateIpv4Octets((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff);
-}
+function isPrivateIpv6Hextets(hextets: readonly number[]): boolean {
+  const addr = hextetsToBigInt(hextets);
+  if (PRIVATE_IPV6_CIDRS.some(([base, mask]) => (addr & mask) === base)) return true;
 
-function isPrivateIpv6Hextets(h: readonly number[]): boolean {
-  const h0 = h[0] ?? 0;
-  const h1 = h[1] ?? 0;
-  const h2 = h[2] ?? 0;
-  const h3 = h[3] ?? 0;
-  const h4 = h[4] ?? 0;
-  const h5 = h[5] ?? 0;
-  const h6 = h[6] ?? 0;
-  const h7 = h[7] ?? 0;
-
-  const firstFiveZero = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0;
-
-  // :: (unspecified), ::1 (loopback) e IPv4-compatible deprecated (::/96)
-  if (firstFiveZero && h5 === 0) return true;
-
-  // IPv4-mapped ::ffff:0:0/96 (tanto decimal quanto hex ou expandido)
-  if (firstFiveZero && h5 === 0xffff) {
-    return isEmbeddedIpv4Private(h6, h7);
+  for (const rule of EMBEDDED_IPV4_PREFIXES) {
+    if ((addr & rule.mask) === rule.base) {
+      return isPrivateIpv4Uint32(Number((addr >> rule.shift) & 0xffff_ffffn));
+    }
   }
-
-  // IPv4-translated ::ffff:0:0:0/96
-  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
-    return isEmbeddedIpv4Private(h6, h7);
-  }
-
-  // NAT64 well-known (64:ff9b::/96) e local-use (64:ff9b:1::/48)
-  if (h0 === 0x0064 && h1 === 0xff9b && ((h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) || h2 === 0x0001)) {
-    return true;
-  }
-
-  // Discard-Only 100::/64
-  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true;
-
-  // Teredo 2001:0000::/32, Benchmarking 2001:2::/48 e Documentation 2001:db8::/32
-  if (h0 === 0x2001 && (h1 === 0x0000 || (h1 === 0x0002 && h2 === 0x0000) || h1 === 0x0db8)) return true;
-
-  // 6to4 2002::/16 — extrai IPv4 embutido em h1:h2
-  if (h0 === 0x2002) {
-    return isEmbeddedIpv4Private(h1, h2);
-  }
-
-  // ULA fc00::/7
-  if ((h0 & 0xfe00) === 0xfc00) return true;
-
-  // Link-local fe80::/10 e site-local deprecated fec0::/10
-  if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return true;
-
-  // Multicast ff00::/8
-  if ((h0 & 0xff00) === 0xff00) return true;
-
   return false;
 }
 
@@ -164,8 +175,8 @@ export function isPrivateIp(ip: string): boolean {
     .toLowerCase();
   const version = isIP(normalized);
   if (version === 4) {
-    const octets = parseIpv4Octets(normalized);
-    return octets === null ? true : isPrivateIpv4Octets(octets[0], octets[1], octets[2]);
+    const parsed = parseIpv4Uint32(normalized);
+    return parsed === null ? true : isPrivateIpv4Uint32(parsed);
   }
   if (version === 6) {
     const hextets = parseIpv6Hextets(normalized);
