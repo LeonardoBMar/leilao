@@ -35,16 +35,20 @@ export const BRL_MONEY_CAPTURE =
 /**
  * Converte valor monetário extraído de texto externo que pode usar formato BR ("1.850,00"),
  * ponto decimal ("850.00") ou milhar com vírgula + ponto decimal ("42,500.00").
+ * Rejeita strings ambíguas/malformadas (ex.: "1000.000") para evitar inflar 1.000x.
  */
 export function parseFlexibleBRL(input: string): Cents | null {
-  const cleaned = input.replace(/R\$|\s/g, "");
+  const cleaned = input.replace(/r\$|\s/gi, "");
   if (/^-?\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(cleaned)) {
     return parseBRL(cleaned.replace(/,/g, "").replace(".", ","));
   }
   if (/^-?\d+\.\d{1,2}$/.test(cleaned)) {
     return parseBRL(cleaned.replace(".", ","));
   }
-  return parseBRL(cleaned);
+  if (/^-?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$/.test(cleaned)) {
+    return parseBRL(cleaned);
+  }
+  return null;
 }
 
 /** Arredondamento half-up para o centavo mais próximo, usado em produtos como taxa × lance. */

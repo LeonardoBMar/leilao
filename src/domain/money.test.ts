@@ -73,6 +73,7 @@ describe("parseBRL", () => {
 describe("parseFlexibleBRL", () => {
   it.each([
     ["R$ 850.00", 85_000],
+    ["r$ 850.00", 85_000],
     ["1200.5", 120_050],
     ["62500.00", 6_250_000],
     ["42,500.00", 4_250_000],
@@ -81,6 +82,10 @@ describe("parseFlexibleBRL", () => {
     ["12.000", 1_200_000],
   ])("converte %s em %i centavos sem inflar ponto decimal", (input, expected) => {
     expect(parseFlexibleBRL(input)).toBe(expected);
+  });
+
+  it.each(["42500.000", "1000.000", "1.23.456", "12,34,56.00", "abc"])("rejeita formato ambíguo %s", (input) => {
+    expect(parseFlexibleBRL(input)).toBeNull();
   });
 });
 
