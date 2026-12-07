@@ -1,3 +1,4 @@
+import { createRunCache } from "../shared/cache";
 import type { Discovery, SourceAdapter, SourceHttp } from "../types";
 import {
   buildLeiloesFreireListing,
@@ -20,15 +21,7 @@ type Outcome<T> = { ok: true; value: T } | { ok: false; error: string };
  * A página de qualquer lote traz o leilão inteiro (até ~350 lotes, ~1,4 MB no Detran-AL): é lida uma vez por execução
  * e serve a todos os lotes dele. A memória fica presa ao `SourceHttp` da execução e some com ele.
  */
-const caches = new WeakMap<SourceHttp, Map<string, FreireRaw>>();
-
-function cacheOf(http: SourceHttp): Map<string, FreireRaw> {
-  const existing = caches.get(http);
-  if (existing) return existing;
-  const created = new Map<string, FreireRaw>();
-  caches.set(http, created);
-  return created;
-}
+const cacheOf = createRunCache(() => new Map<string, FreireRaw>());
 
 /**
  * Leilões Freire (leiloesfreire.com.br, leiloeiro de Alagoas com leilões em AL, PE e SE): nona fonte

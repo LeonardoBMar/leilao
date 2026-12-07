@@ -60,3 +60,8 @@ export const freireRawSchema = z.object({
   photos: z.array(z.string()),
 });
 export type FreireRaw = z.infer<typeof freireRawSchema>;
+
+export function readLeiloesFreireRaw(raw: unknown): FreireRaw | null {
+  const parsed = freireRawSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}

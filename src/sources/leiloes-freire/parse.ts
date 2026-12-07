@@ -1,11 +1,17 @@
 import { cleanDescription, normalizeNotes, parseConditionNotes, worstDamage } from "@/domain/listings/condition";
 import { stateCode } from "@/domain/listings/place";
 import type { ListingCategory, ListingInput, ListingStatus } from "@/domain/listings/types";
-import { bps, type Cents } from "@/domain/money";
 
 import { LEILOES_FREIRE_IMAGE_ORIGIN } from "../image-origins";
+import {
+  parseIsoDate,
+  parsePositiveDecimalReais,
+  parseTwoDigitYear,
+  percentToBps,
+  positiveDecimalText,
+} from "../shared/coerce";
 import { splitDetranVehicle } from "../shared/detran-vehicle";
-import { decodeHtmlEntities, htmlToText, nonEmpty, reaisToCents, uniqueNonEmpty as unique } from "../shared/extract";
+import { decodeHtmlEntities, htmlToText, nonEmpty, parseJson, uniqueNonEmpty as unique } from "../shared/extract";
 import { redactVehicleIds } from "../shared/redact";
 import { categoryOfVehicle, isKnownVehicleBrand } from "../shared/vehicle-category";
 import type { ListingDetails } from "../types";
@@ -15,8 +21,10 @@ import {
   type FreirePageLot,
   freirePageLotSchema,
   type FreireRaw,
-  freireRawSchema,
+  readLeiloesFreireRaw,
 } from "./schema";
+
+export { readLeiloesFreireRaw };
 
 export const LEILOES_FREIRE_BASE_URL = "https://www.leiloesfreire.com.br";
 export const LEILOES_FREIRE_NAME = "Leilões Freire";
@@ -87,10 +95,10 @@ function rawOf(auction: FreirePageAuction, lot: FreirePageLot, place: string | n
     description: redactVehicleIds(plain(lot.descricao ?? lot.nome ?? "")),
     statusCode: lot.situacao,
     statusText: nonEmpty(lot.situacao_situacao ?? ""),
-    bid: moneyText(lot.valor_lance),
-    appraisal: moneyText(lot.valor_avaliacao),
-    minimumBid: moneyText(lot.valor_lance_minimo),
-    commissionPercent: moneyText(lot.porcentagem_leiloeiro),
+    bid: positiveDecimalText(lot.valor_lance),
+    appraisal: positiveDecimalText(lot.valor_avaliacao),
+    minimumBid: positiveDecimalText(lot.valor_lance_minimo),
+    commissionPercent: positiveDecimalText(lot.porcentagem_leiloeiro),
     photos: photosOf(lot.midia),
   };
 }
@@ -106,39 +114,28 @@ export function isFreireVehicle(description: string): boolean {
 
 function attributeJson(html: string, name: string): unknown {
   const value = new RegExp(`${name}="([^"]*)"`).exec(html)?.[1];
-  if (value === undefined) return null;
-  try {
-    const parsed: unknown = JSON.parse(decodeHtmlEntities(value));
-    return parsed;
-  } catch {
-    return null;
-  }
+  return value === undefined ? null : parseJson(decodeHtmlEntities(value));
 }
 
 /** `midia` é um JSON com os caminhos ("lotes/September2026/x.jpeg") dentro de `/storage/`. */
 function photosOf(midia: string | null): string[] {
   if (midia === null) return [];
-  try {
-    const paths: unknown = JSON.parse(midia);
-    if (!Array.isArray(paths)) return [];
-    return unique(
-      paths
-        .filter((path): path is string => typeof path === "string" && /^lotes\/[\w/.-]+$/.test(path))
-        .map((path) => `${LEILOES_FREIRE_IMAGE_ORIGIN}/storage/${path}`),
-    );
-  } catch {
-    return [];
-  }
+  const paths = parseJson(midia);
+  if (!Array.isArray(paths)) return [];
+  return unique(
+    paths
+      .filter((path): path is string => typeof path === "string" && /^lotes\/[\w/.-]+$/.test(path))
+      .map((path) => `${LEILOES_FREIRE_IMAGE_ORIGIN}/storage/${path}`),
+  );
 }
 
 /** Dado bruto → anúncio no formato único. */
 export function buildLeiloesFreireListing(raw: FreireRaw, now: Date): ListingInput {
   const vehicle = parseLeiloesFreireDescription(raw.description, now);
-  const startsAt = isoDate(raw.auctionStartsAt);
-  const endsAt = isoDate(raw.auctionEndsAt) ?? startsAt;
+  const startsAt = parseIsoDate(raw.auctionStartsAt);
+  const endsAt = parseIsoDate(raw.auctionEndsAt) ?? startsAt;
   const status = mapStatus(raw, endsAt, now);
-  const bid = money(raw.bid);
-  const commission = raw.commissionPercent === null ? null : Number(raw.commissionPercent);
+  const bid = parsePositiveDecimalReais(raw.bid);
 
   return {
     externalId: raw.lotId,
@@ -171,11 +168,11 @@ export function buildLeiloesFreireListing(raw: FreireRaw, now: Date): ListingInp
     // O site não diz quantos lances houve, só o último.
     currentBid: bid,
     // "Lance mínimo" quase nunca vem; a avaliação é o valor de partida do pregão (não é valor de mercado).
-    minimumBid: money(raw.minimumBid) ?? money(raw.appraisal),
+    minimumBid: parsePositiveDecimalReais(raw.minimumBid) ?? parsePositiveDecimalReais(raw.appraisal),
     bidCount: null,
     marketValue: null,
     costs: {
-      commissionRate: commission !== null && Number.isFinite(commission) ? bps(Math.round(commission * 100)) : null,
+      commissionRate: percentToBps(raw.commissionPercent),
       dispatcherFee: null,
       removalFee: null,
       storageFee: null,
@@ -191,18 +188,13 @@ export function buildLeiloesFreireListing(raw: FreireRaw, now: Date): ListingInp
 export function leiloesFreireDetailsFromRaw(raw: unknown, now: Date): ListingDetails | null {
   const parsed = readLeiloesFreireRaw(raw);
   if (!parsed) return null;
-  const endsAt = isoDate(parsed.auctionEndsAt) ?? isoDate(parsed.auctionStartsAt);
+  const endsAt = parseIsoDate(parsed.auctionEndsAt) ?? parseIsoDate(parsed.auctionStartsAt);
   return {
     description: cleanDescription(parsed.description),
     condition: conditionOf(parsed.description),
     status: mapStatus(parsed, endsAt, now),
     sourceStatus: parsed.statusText,
   };
-}
-
-export function readLeiloesFreireRaw(raw: unknown): FreireRaw | null {
-  const parsed = freireRawSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
 }
 
 /** "Aguardando Lance" depois do fim do leilão é lote que ninguém arrematou. */
@@ -298,8 +290,8 @@ export function parseLeiloesFreireDescription(description: string, now: Date): F
   return {
     name,
     ...split,
-    manufactureYear: toYear(years?.[1], now),
-    modelYear: toYear(years?.[2] ?? years?.[1], now),
+    manufactureYear: parseTwoDigitYear(years?.[1], now),
+    modelYear: parseTwoDigitYear(years?.[2] ?? years?.[1], now),
     color: nonEmpty(/\bCOR\s+([\p{L}]+(?:\s+(?!A\b|AL|COMBUS)[\p{L}]+)?)/u.exec(text)?.[1] ?? ""),
     fuel: fuelOf(text),
     category: categoryOf(name, split, salvage),
@@ -328,33 +320,6 @@ function fuelOf(text: string): string | null {
   const labeled = /\bCOMBUS(?:TIVEL|T)?\.?\s*:?\s*([^,.]+)/.exec(text)?.[1];
   const after = /\bCOR\s+[\p{L}]+\s+A\s*([A-Z/]+)/u.exec(text)?.[1];
   return nonEmpty(labeled ?? after ?? "");
-}
-
-/** "2009" ou "09" (dois dígitos: 20xx até o ano que vem, senão 19xx). */
-function toYear(value: string | undefined, now: Date): number | null {
-  if (value === undefined) return null;
-  const next = now.getUTCFullYear() + 1;
-  const year = value.length === 2 ? 2000 + Number(value) : Number(value);
-  const fixed = value.length === 2 && year > next ? year - 100 : year;
-  return fixed >= 1900 && fixed <= next ? fixed : null;
-}
-
-function isoDate(value: string | null): Date | null {
-  if (value === null) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function moneyText(value: number | string | null): string | null {
-  if (value === null) return null;
-  const text = String(value).trim();
-  return /^\d+(?:\.\d+)?$/.test(text) && Number(text) > 0 ? text : null;
-}
-
-function money(text: string | null): Cents | null {
-  if (text === null) return null;
-  const value = Number(text);
-  return Number.isFinite(value) && value > 0 ? reaisToCents(value) : null;
 }
 
 function plain(html: string): string {
