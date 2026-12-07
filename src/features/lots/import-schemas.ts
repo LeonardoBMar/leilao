@@ -120,6 +120,7 @@ export const apiImportLotSchema = z
       .number()
       .int()
       .min(1950)
+      .max(MAX_FORM_YEAR)
       .refine(isWithinCurrentYearBound, "Ano de fabricação fora da faixa válida.")
       .describe(YEAR_RANGE_DESCRIPTION)
       .nullable()
@@ -128,6 +129,7 @@ export const apiImportLotSchema = z
       .number()
       .int()
       .min(1950)
+      .max(MAX_FORM_YEAR)
       .refine(isWithinCurrentYearBound, "Ano modelo fora da faixa válida.")
       .describe(YEAR_RANGE_DESCRIPTION),
     mileageKm: z.number().int().min(0).max(2_000_000).nullable().optional(),
@@ -169,6 +171,7 @@ export const apiEvaluateMarketQuerySchema = z.object({
     .number()
     .int()
     .min(1950)
+    .max(MAX_FORM_YEAR)
     .refine(isWithinCurrentYearBound, "Ano fora da faixa válida.")
     .describe(YEAR_RANGE_DESCRIPTION),
   damageLevel: z.enum(DAMAGE_LEVELS).optional(),

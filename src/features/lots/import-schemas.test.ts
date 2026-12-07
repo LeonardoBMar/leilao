@@ -85,10 +85,12 @@ describe("apiEvaluateMarketQuerySchema", () => {
     ).toBe(false);
   });
 
-  it("gera JSON Schema OpenAPI sem erro para apiImportLotSchema e apiEvaluateMarketQuerySchema", () => {
+  it("gera JSON Schema OpenAPI sem erro e com teto de ano limitado a 2100", () => {
     const importSchema = z.toJSONSchema(apiImportLotSchema, { io: "input" });
     const evalSchema = z.toJSONSchema(apiEvaluateMarketQuerySchema, { io: "input" });
     expect(importSchema.type).toBe("object");
     expect(evalSchema.type).toBe("object");
+    expect(importSchema.properties?.modelYear).toMatchObject({ minimum: 1950, maximum: 2100 });
+    expect(evalSchema.properties?.year).toMatchObject({ minimum: 1950, maximum: 2100 });
   });
 });
