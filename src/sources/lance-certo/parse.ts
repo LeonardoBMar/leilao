@@ -1,205 +1,36 @@
-import { z } from "zod";
-
 import { normalizeNotes, parseConditionNotes, worstDamage } from "@/domain/listings/condition";
 import { stateCode } from "@/domain/listings/place";
-import type { ListingCategory, ListingInput, ListingStatus } from "@/domain/listings/types";
+import type { ListingInput, ListingStatus } from "@/domain/listings/types";
 import { type Cents, cents, parseBRL } from "@/domain/money";
 
 import { LANCE_CERTO_IMAGE_ORIGIN } from "../image-origins";
-import { splitDetranVehicle } from "../shared/detran-vehicle";
-import { decodeHtmlEntities, htmlToText as plain, nonEmpty, uniqueNonEmpty as unique } from "../shared/extract";
+import { filterOriginUrls, parseIsoDate } from "../shared/coerce";
+import { decodeHtmlEntities, htmlToText as plain, nonEmpty, parseBrasiliaDateTime } from "../shared/extract";
 import { REDACTED, redactVehicleIds } from "../shared/redact";
-import { categoryOfVehicle, isKnownVehicleBrand } from "../shared/vehicle-category";
 import type { ListingDetails } from "../types";
-import { type LanceCertoRaw, lanceCertoRawSchema } from "./schema";
+import { lanceCertoExternalId, lanceCertoListingUrl } from "./discover";
+import { type LanceCertoRaw, readLanceCertoRaw } from "./schema";
+import { parseLanceCertoDescription } from "./vehicle";
 
-export const LANCE_CERTO_BASE_URL = "https://www.lancecertoleiloes.com.br";
-export const LANCE_CERTO_NAME = "Lance Certo Leilões";
-
-/** Leilões abertos e futuros, em páginas (o JSON que a página inicial usa). */
-export const lanceCertoHomeUrl = (page: number) => `${LANCE_CERTO_BASE_URL}/ajaxhomeLanceCerto/${page}/0/0/0/0/`;
-
-/** Lotes de um leilão, 32 por página. */
-export const lanceCertoAuctionUrl = (edital: string, page = 1) =>
-  page <= 1 ? `${LANCE_CERTO_BASE_URL}/leilao/${edital}` : `${LANCE_CERTO_BASE_URL}/leilao/${edital}?pag=${page}`;
-
-/**
- * Anúncio = lote, pelo edital e o id do lote ("271026PRFVE/946083"): a página do lote só abre com o edital certo na
- * URL.
- */
-export const lanceCertoExternalId = (edital: string, lotId: string) => `${edital}/${lotId}`;
-
-export function splitLanceCertoExternalId(externalId: string): { edital: string; lotId: string } | null {
-  const match = /^([A-Za-z0-9-]+)\/(\d+)$/.exec(externalId);
-  return match?.[1] && match[2] ? { edital: match[1], lotId: match[2] } : null;
-}
-
-export function lanceCertoListingUrl(externalId: string): string {
-  const id = splitLanceCertoExternalId(externalId);
-  return id
-    ? `${LANCE_CERTO_BASE_URL}/leilao/${id.edital}/lote/${id.lotId}`
-    : `${LANCE_CERTO_BASE_URL}/leilao/${externalId}`;
-}
-
-const homeSchema = z.object({
-  Home: z.object({ LeilaoPaginas: z.number().int() }),
-  Leilao: z.array(z.object({ Edital: z.string(), Lotes: z.string().nullable() })),
-});
-
-/**
- * Editais da página da lista e o total de páginas. Leilão "Em loteamento" ainda não tem lotes e fica de fora.
- * `null`: a resposta não é a lista (o site mudou).
- */
-export function parseLanceCertoHome(text: string): { editais: string[]; pages: number } | null {
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const parsed = homeSchema.safeParse(json);
-  if (!parsed.success) return null;
-  const editais = parsed.data.Leilao.filter((auction) => !/loteamento/i.test(auction.Lotes ?? "")).map(
-    (auction) => auction.Edital,
-  );
-  return {
-    editais: unique(editais.filter((edital) => /^[A-Za-z0-9-]+$/.test(edital))),
-    pages: parsed.data.Home.LeilaoPaginas,
-  };
-}
-
-export type LanceCertoCard = { lotId: string; category: string; description: string };
-
-/**
- * Página de um leilão: os cartões dos lotes (categoria e começo da descrição), a última página e a UF do leilão.
- * `null`: não é a página de um leilão (o site mudou).
- */
-export function parseLanceCertoAuctionPage(
-  html: string,
-  edital: string,
-): { cards: LanceCertoCard[]; lastPage: number; state: string | null } | null {
-  if (!html.includes("ContentPlaceHolder1_lblLeilaoLocal")) return null;
-  const escaped = edital.replace(/[-]/g, "\\-");
-  // A página traz também cartões de exemplo do tema (edital "TESTEVIP"): só os do próprio leilão contam.
-  const cardPattern = new RegExp(
-    `<a href="https://www\\.lancecertoleiloes\\.com\\.br/leilao/${escaped}/lote/(\\d+)">([\\s\\S]*?)</a>`,
-    "gi",
-  );
-  const cards = new Map<string, LanceCertoCard>();
-  for (const [, lotId = "", card = ""] of html.matchAll(cardPattern)) {
-    if (cards.has(lotId)) continue;
-    cards.set(lotId, {
-      lotId,
-      category: plain(/<strong>([\s\S]*?)<\/strong>/.exec(card)?.[1] ?? ""),
-      description: plain(/class="lote-descricao[^"]*">([\s\S]*?)<\/div>/.exec(card)?.[1] ?? ""),
-    });
-  }
-  const pages = [...html.matchAll(new RegExp(`/leilao/${escaped}\\?pag=(\\d+)`, "gi"))].map(([, page]) => Number(page));
-  return { cards: [...cards.values()], lastPage: Math.max(1, ...pages), state: auctionStateOf(html) };
-}
-
-/**
- * UF do leilão pelo texto da página dele: "DETRAN/RN", "SPRF PE", "Caicó/RN", "(PERNAMBUCO)". A mais citada vale; empate
- * ou nenhuma, `null` (nunca adivinhada).
- */
-export function auctionStateOf(html: string): string | null {
-  const start = html.indexOf("ContentPlaceHolder1_lblLeilaoLocal");
-  const end = html.indexOf("Por p&#225;gina", start);
-  if (start < 0) return null;
-  const text = normalizeNotes(
-    plain(html.slice(start, end < 0 ? undefined : end).replace(/<style[\s\S]*?<\/style>/gi, " ")),
-  );
-  const counts = new Map<string, number>();
-  const count = (state: string | null) => {
-    if (state) counts.set(state, (counts.get(state) ?? 0) + 1);
-  };
-  for (const [, code = ""] of text.matchAll(/(?:\/|\bDETRAN\s*[-/]?\s*|\bS?PRF\s*[-/]?\s*|\s-\s)([A-Z]{2})\b/g)) {
-    count(ufOf(code));
-  }
-  for (const [, name = ""] of text.matchAll(/\(([A-Z ]{4,})\)/g)) count(stateCode(name));
-  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const [first, second] = ranked;
-  if (!first || (second && second[1] === first[1])) return null;
-  return first[0];
-}
-
-/** Cartão de lote de veículo: não é imóvel e a descrição tem marca/modelo de veículo. */
-export function isLanceCertoVehicleCard(card: LanceCertoCard): boolean {
-  if (/^IM[ÓO]VE/i.test(card.category)) return false;
-  return isLanceCertoVehicle(card.description);
-}
-
-/**
- * Lote de um veículo só: marca/modelo no formato do registro ("VW/GOL SPECIAL", "I/SSANGYONG ACTYON") com marca
- * conhecida ou o tipo do veículo no texto, ou o texto livre das prefeituras ("GOL TL MCV, ANO 2018, COR BRANCA, PLACA
- * …"). Lote com vários veículos ("ITEM 2", "03 SUCATAS", dois pares de anos), máquinas, reboques e materiais ficam de
- * fora.
- */
-export function isLanceCertoVehicle(description: string): boolean {
-  const text = normalizeNotes(description);
-  if (/\bITEM\s*0?2\b|\b0?[2-9]\s+(?:SUCATAS|VEICULOS|MOTOS)\b/.test(text)) return false;
-  if ((text.match(YEAR_PAIRS) ?? []).length > 1) return false;
-  const vehicle = vehicleToken(text);
-  if (vehicle === null) return false;
-  return vehicle.known || VEHICLE_WORD.test(text);
-}
-
-const VEHICLE_WORD =
-  /\b(?:VEICULO|CARRO|AUTOMOVEL|MOTO|MOTOCICLETA|MOTONETA|CICLOMOTOR|CAMINHONETE|CAMIONETA|CAMINHAO|ONIBUS|SUCATA)\b/;
-const MOTO_WORD = /\b(?:MOTO|MOTOCICLETA|MOTONETA|CICLOMOTOR)\b/;
-const HEAVY_WORD = /\b(?:CAMINHAO|ONIBUS|MICRO-?ONIBUS|CAVALO MECANICO)\b/;
-const MACHINE_WORD = /\b(?:TRATOR|RETRO|ESCAVADEIRA|ENSILADEIRA|MAQUINA|REBOQUE|CARROCA|IMPLEMENTO)/;
-const YEAR_PAIRS = /\b(?:19|20)\d{2}\s*\/\s*(?:19|20)\d{2}\b/g;
-/** Marcas fora da lista comum que aparecem nos leilões de órgão público. */
-const EXTRA_BRANDS = new Set(["VOLVO", "AGRALE", "MARCOPOLO", "CAOA", "LIFAN", "JINCHENG", "HAOJIN"]);
-const COLOR =
-  /\b(BRANC[AO]|PRET[AO]|PRATA|VERMELH[AO]|AZUL|CINZA|VERDE|AMAREL[AO]|BEGE|MARROM|DOURAD[AO]|LARANJA|ROX[AO]|VINHO|FANTASIA|ROSA|GRENA)\b/;
-const TRAILING_COLOR = new RegExp(`\\s+${COLOR.source}.*$`);
-/** Barras que não são de marca/modelo: "S/REGISTRO", "S/INFO", "ALCOOL/GASOL". */
-const OTHER_SLASHES = /\bS\/\s?(?:REGISTRO|INFO|PLACA)\b|\b(?:ALCO(?:OL)?|GASOL(?:INA)?|ETANOL|FLEX|DIESEL)\/[A-Z]+/g;
-const BRAND_MODEL = /(?:^|[\s,|])((?:(?:I|IMP)\/\s?)?[A-Z][A-Z.]*(?:-[A-Z]+)?\/\s?[A-Z0-9][^,\t\r\n|]*)/g;
-
-type VehicleToken = { name: string; brand: string | null; model: string | null; known: boolean };
-
-/**
- * Marca e modelo do lote: o primeiro "MARCA/MODELO" do texto ou, no texto livre com "ANO 2018", o trecho antes da
- * primeira vírgula ("FIAT UNO MILLE WAY ECON", "SUCATA DE UNO MILLE FIRE FLEX"), com a marca só se for conhecida.
- */
-function vehicleToken(text: string): VehicleToken | null {
-  const clean = text.replace(OTHER_SLASHES, " ");
-  for (const [, token = ""] of clean.matchAll(BRAND_MODEL)) {
-    const name = modelName(token);
-    if (!name) continue;
-    const split = splitDetranVehicle(name);
-    if (split.brand === null || split.model === null) continue;
-    const known = isKnownVehicleBrand(split.brand) || EXTRA_BRANDS.has(split.brand);
-    return { name, ...split, known };
-  }
-  if (!/\bANO\s*:?\s*(?:19|20)\d{2}\b/.test(clean) || MACHINE_WORD.test(clean)) return null;
-  const name = modelName(
-    (clean.split(",")[0] ?? "")
-      .replace(/^SUCATA\s+(?:DE\s+)?/, "")
-      .replace(/^(?:MOTO|ONIBUS|CAMINHAO(?:\s+TANQUE)?|AMBULANCIA|VEICULO)\s+/, "")
-      .replace(/\s+ANO\b.*$/, ""),
-  );
-  if (!name) return null;
-  const [first = "", ...rest] = name.split(" ");
-  const known = isKnownVehicleBrand(first) || EXTRA_BRANDS.has(first);
-  return known
-    ? { name, brand: first, model: rest.join(" ") || null, known: true }
-    : { name, brand: null, model: name, known: true };
-}
-
-/** "FIAT/TORO ENDUR AT9 4X4 - MOTOR DESMONTADO" → "FIAT/TORO ENDUR AT9 4X4"; sem anos e cor no fim. */
-function modelName(token: string): string {
-  return (token.split(/\s+-\s+/)[0] ?? "")
-    .replace(/\s+(?:19|20)\d{2}\s*\/.*$/, "")
-    .replace(/\s+(?:NA\s+)?COR\b.*$/, "")
-    .replace(TRAILING_COLOR, "")
-    .replace(/\/\s+/, "/")
-    .replace(/[.\s]+$/, "")
-    .trim();
-}
+export {
+  auctionStateOf,
+  LANCE_CERTO_BASE_URL,
+  LANCE_CERTO_NAME,
+  lanceCertoAuctionUrl,
+  type LanceCertoCard,
+  lanceCertoExternalId,
+  lanceCertoHomeUrl,
+  lanceCertoListingUrl,
+  parseLanceCertoAuctionPage,
+  parseLanceCertoHome,
+  splitLanceCertoExternalId,
+} from "./discover";
+export {
+  isLanceCertoVehicle,
+  isLanceCertoVehicleCard,
+  type LanceCertoVehicle,
+  parseLanceCertoDescription,
+} from "./vehicle";
 
 type LotPage = Omit<LanceCertoRaw, "auctionState">;
 
@@ -228,10 +59,9 @@ export function parseLanceCertoLotPage(html: string, edital: string, lotId: stri
     notes: span(html, "lblAnotacao"),
     // Placa, chassi, Renavam e número do motor saem já aqui: nem o `raw` os guarda (D-40).
     description: cleanLanceCertoDescription(rawSpan(html, "lblOutros") ?? ""),
-    photos: unique(
-      [...html.matchAll(/data-lightbox="leilao" href="([^"]+)"/g)]
-        .map(([, url = ""]) => url)
-        .filter((url) => url.startsWith(`${LANCE_CERTO_IMAGE_ORIGIN}/controle/galeria/`)),
+    photos: filterOriginUrls(
+      [...html.matchAll(/data-lightbox="leilao" href="([^"]+)"/g)].map(([, url = ""]) => url),
+      `${LANCE_CERTO_IMAGE_ORIGIN}/controle/galeria/`,
     ),
   };
 }
@@ -261,7 +91,7 @@ export function cleanLanceCertoDescription(html: string): string {
 /** Dado bruto → anúncio no formato único. */
 export function buildLanceCertoListing(raw: LanceCertoRaw, now: Date): ListingInput {
   const vehicle = parseLanceCertoDescription(raw.description, raw.notes);
-  const endsAt = isoDate(raw.endsAt);
+  const endsAt = parseIsoDate(raw.endsAt);
   const externalId = lanceCertoExternalId(raw.edital, raw.lotId);
   const hasBids = (raw.bidCount ?? 0) > 0;
 
@@ -313,13 +143,13 @@ export function buildLanceCertoListing(raw: LanceCertoRaw, now: Date): ListingIn
 
 /** Descrição, condição e situação a partir de `raw`. */
 export function lanceCertoDetailsFromRaw(raw: unknown, now: Date): ListingDetails | null {
-  const parsed = lanceCertoRawSchema.safeParse(raw);
-  if (!parsed.success) return null;
+  const parsed = readLanceCertoRaw(raw);
+  if (!parsed) return null;
   return {
-    description: parsed.data.description || null,
-    condition: conditionOf(parsed.data),
-    status: mapStatus(parsed.data, isoDate(parsed.data.endsAt), now),
-    sourceStatus: parsed.data.statusText,
+    description: parsed.description || null,
+    condition: conditionOf(parsed),
+    status: mapStatus(parsed, parseIsoDate(parsed.endsAt), now),
+    sourceStatus: parsed.statusText,
   };
 }
 
@@ -357,84 +187,27 @@ export function placeOf(seller: string | null, auctionState: string | null): Lis
   const name = normalizeNotes(seller ?? "");
   const cityHall =
     /\bPREF(?:EITURA|\.)?\s+(?:M\.|MUN\.?|MUNICIPAL)\s+(?:D[AEO]S?\s+)?(.+?)\s*(?:[-–/]\s*|\s+)([A-Z]{2})$/.exec(name);
-  const cityHallState = cityHall?.[2] ? ufOf(cityHall[2]) : null;
+  const cityHallState = cityHall?.[2] ? stateCode(cityHall[2]) : null;
   if (cityHall?.[1] && cityHallState) {
     return { yardName: null, city: cityHall[1].trim(), state: cityHallState, address: null };
   }
   const sellerState = /(?:[-–/]\s*|\s)([A-Z]{2})$/.exec(name)?.[1];
-  return { yardName: null, city: null, state: (sellerState ? ufOf(sellerState) : null) ?? auctionState, address: null };
-}
-
-export type LanceCertoVehicle = {
-  /** Marca e modelo como o lote escreve ("VW/GOL SPECIAL"). */
-  name: string | null;
-  brand: string | null;
-  model: string | null;
-  manufactureYear: number | null;
-  modelYear: number | null;
-  color: string | null;
-  category: ListingCategory | null;
-};
-
-/**
- * Descrição já limpa: "VEÍCULO, HONDA/CG 125 TITAN, VERMELHA, 1996/1996" (Detran-RN), "PE, HONDA/XR 250 TORNADO,
- * Motocicleta, 2005, 2005, PRETA, CONSERVADO, …" (PRF) ou texto livre com a marca/modelo.
- */
-export function parseLanceCertoDescription(description: string, notes: string | null): LanceCertoVehicle {
-  const text = normalizeNotes(description);
-  const token = vehicleToken(text);
-  const pair =
-    /\b((?:19|20)\d{2})\s*\/\s*((?:19|20)\d{2})\b/.exec(text) ??
-    /,\s*((?:19|20)\d{2}),\s*((?:19|20)\d{2})\b/.exec(text);
-  const single = /\bANO\s*:?\s*((?:19|20)\d{2})\b/.exec(text)?.[1];
-  const salvage = /\bSUCATA\b/.test(`${text} ${normalizeNotes(notes ?? "")}`);
   return {
-    name: token?.name ?? null,
-    brand: token?.brand ?? null,
-    model: token?.model ?? null,
-    manufactureYear: year(pair?.[1] ?? single),
-    modelYear: year(pair?.[2] ?? single),
-    color: COLOR.exec(text)?.[1] ?? null,
-    category: token ? categoryOf(text, token, salvage) : null,
+    yardName: null,
+    city: null,
+    state: (sellerState ? stateCode(sellerState) : null) ?? auctionState,
+    address: null,
   };
-}
-
-function categoryOf(
-  text: string,
-  token: { brand: string | null; model: string | null },
-  salvage: boolean,
-): ListingCategory | null {
-  if (salvage) return "Sucatas";
-  if (HEAVY_WORD.test(text)) return "Pesados";
-  if (MOTO_WORD.test(text)) return "Motos";
-  return categoryOfVehicle(token.brand, token.model);
 }
 
 /** "30/09/2026  10h00" no horário de Recife (UTC−3, sem horário de verão). */
 function recifeDate(text: string | null): Date | null {
-  const match = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2})h(\d{2})?/.exec(text ?? "");
-  if (!match) return null;
-  const [, day, month, yearText, hour = "0", minute = "00"] = match;
-  const date = new Date(`${yearText}-${month}-${day}T${hour.padStart(2, "0")}:${minute}:00-03:00`);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function year(value: string | undefined): number | null {
-  return value === undefined ? null : Number(value);
-}
-
-function ufOf(code: string): string | null {
-  return code.length === 2 ? stateCode(code) : null;
+  const match = /\d{2}\/\d{2}\/\d{4}\s+\d{1,2}h(?:\d{2})?/.exec(text ?? "");
+  return match ? parseBrasiliaDateTime(match[0]) : null;
 }
 
 function asCents(value: number | null): Cents | null {
   return value === null || value <= 0 ? null : cents(value);
-}
-
-function isoDate(value: string | null): Date | null {
-  if (value === null) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 /** Texto de um `<span id="ContentPlaceHolder1_…">`, sem marcação; vazio vira `null`. */

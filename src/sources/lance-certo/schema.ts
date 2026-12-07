@@ -30,3 +30,13 @@ export const lanceCertoRawSchema = z.object({
   photos: z.array(z.string()),
 });
 export type LanceCertoRaw = z.infer<typeof lanceCertoRawSchema>;
+
+export const lanceCertoHomeSchema = z.object({
+  Home: z.object({ LeilaoPaginas: z.number().int() }),
+  Leilao: z.array(z.object({ Edital: z.string(), Lotes: z.string().nullable() })),
+});
+
+export function readLanceCertoRaw(raw: unknown): LanceCertoRaw | null {
+  const parsed = lanceCertoRawSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}

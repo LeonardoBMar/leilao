@@ -1,19 +1,18 @@
+import { createRunCache } from "../shared/cache";
 import type { Discovery, SourceAdapter, SourceHttp } from "../types";
 import {
-  buildLanceCertoListing,
-  isLanceCertoVehicleCard,
   LANCE_CERTO_BASE_URL,
   LANCE_CERTO_NAME,
   lanceCertoAuctionUrl,
-  lanceCertoDetailsFromRaw,
   lanceCertoExternalId,
   lanceCertoHomeUrl,
   lanceCertoListingUrl,
   parseLanceCertoAuctionPage,
   parseLanceCertoHome,
-  parseLanceCertoLotPage,
   splitLanceCertoExternalId,
-} from "./parse";
+} from "./discover";
+import { buildLanceCertoListing, lanceCertoDetailsFromRaw, parseLanceCertoLotPage } from "./parse";
+import { isLanceCertoVehicleCard } from "./vehicle";
 
 /** Teto de páginas da lista de leilões (2 em 11/10/2026), contra laço se o site devolver um total errado. */
 const MAX_HOME_PAGES = 10;
@@ -24,15 +23,7 @@ const MAX_AUCTION_PAGES = 40;
  * UF de cada leilão já lido na execução: a página do lote não a traz, a do leilão sim. Presa ao `SourceHttp` da
  * execução, some com ele.
  */
-const auctionStates = new WeakMap<SourceHttp, Map<string, string | null>>();
-
-function statesOf(http: SourceHttp): Map<string, string | null> {
-  const existing = auctionStates.get(http);
-  if (existing) return existing;
-  const created = new Map<string, string | null>();
-  auctionStates.set(http, created);
-  return created;
-}
+const statesOf = createRunCache(() => new Map<string, string | null>());
 
 /**
  * Lance Certo Leilões (lancecertoleiloes.com.br, loja da plataforma VIP Leilões, leiloeiros de Recife e Natal): décima
