@@ -1,25 +1,11 @@
 "use client";
 
-import {
-  Activity,
-  BellRing,
-  Calculator,
-  ChartColumn,
-  ChevronRight,
-  Database,
-  Filter,
-  Gavel,
-  House,
-  type LucideIcon,
-  Radar,
-  Settings,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ChevronRight, Filter, Settings, SlidersHorizontal } from "lucide-react";
 import { LayoutGroup, m } from "motion/react";
 import type { Route } from "next";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useEffect, useId, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useId, useState, useSyncExternalStore } from "react";
 
 import {
   DropdownMenu,
@@ -44,27 +30,9 @@ import {
   rememberFilters,
   subscribeLastFilters,
 } from "./last-filters";
+import { NAV_ITEMS, type NavBadges, SYSTEM_NAV_ITEMS } from "./nav-config";
 
-/** `sections`: outras rotas que pertencem ao item (a ficha do lote e a análise ficam em "Minhas análises"). */
-type NavItem = { href: Route; label: string; icon: LucideIcon; sections?: readonly string[] };
-
-// Ordem do DESIGN.md §9.
-export const NAV_ITEMS: readonly NavItem[] = [
-  { href: "/dashboard", label: "Início", icon: House },
-  { href: "/leiloes", label: "Leilões", icon: Gavel },
-  { href: "/minhas-analises", label: "Minhas análises", icon: Calculator, sections: ["/lotes", "/analise"] },
-  { href: "/monitores", label: "Monitores", icon: Radar },
-  { href: "/alertas", label: "Alertas", icon: BellRing },
-  { href: "/mercado", label: "Mercado", icon: ChartColumn },
-];
-
-export const SYSTEM_NAV_ITEMS: readonly NavItem[] = [
-  { href: "/sistema", label: "Coleta", icon: Activity },
-  { href: "/sistema/fipe", label: "Correções FIPE", icon: Database },
-];
-
-/** Conteúdo ao lado do item, renderizado no servidor (ex.: contador de alertas não lidos, DESIGN.md §9). */
-export type NavBadges = Partial<Record<Route, ReactNode>>;
+export { NAV_ITEMS, type NavBadges, SYSTEM_NAV_ITEMS };
 
 type NavLinksProps = {
   onNavigate?: () => void;
