@@ -132,11 +132,16 @@ describe("parseExternalLot", () => {
     expect(parsed.notes).not.toContain("nao deve vazar");
   });
 
-  it("interpreta lance e taxa administrativa com ponto decimal sem inflar 100x", () => {
+  it("interpreta lance e taxa administrativa com ponto decimal e milhar com vírgula sem truncar", () => {
     const parsed = parseExternalLot({
-      content: "HONDA FIT EX 2020 Lance atual: R$ 42500.50 Taxa administrativa: R$ 850.75",
+      content: "HONDA FIT EX 2020 Lance atual: R$ 42,500.50 Taxa administrativa: R$ 1,200.75",
     });
     expect(parsed.currentBidCents).toBe(cents(4_250_050));
-    expect(parsed.otherFeesCents).toBe(cents(85_075));
+    expect(parsed.otherFeesCents).toBe(cents(120_075));
+
+    const malformed = parseExternalLot({
+      content: "HONDA FIT EX 2020 Lance atual: R$ 1000.000",
+    });
+    expect(malformed.currentBidCents).toBeNull();
   });
 });

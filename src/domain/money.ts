@@ -25,15 +25,22 @@ export function parseBRL(input: string): Cents | null {
   return Number.isSafeInteger(signed) ? cents(signed) : null;
 }
 
-/** Trecho de regex para capturar valores em reais em texto livre (BR com milhar ou ponto decimal). */
-export const BRL_MONEY_CAPTURE = "r\\$\\s*(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
+/**
+ * Trecho de regex para capturar valores em reais em texto livre (BR com milhar `.`, US com milhar `,` ou ponto decimal).
+ * Lookahead negativo impede truncar silenciosamente no meio de números malformados como `R$ 1000.000`.
+ */
+export const BRL_MONEY_CAPTURE =
+  "r\\$\\s*(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{1,3}(?:,\\d{3})+\\.\\d{1,2}|\\d+(?:[.,]\\d{1,2})?)(?![\\d]|[.,]\\d)";
 
 /**
- * Converte valor monetário extraído de texto externo que pode usar vírgula ("1.850,00") ou ponto decimal ("850.00").
- * Evita inflar 100× quando um edital ou página usa ponto com 1 ou 2 casas decimais em vez de separador de milhar.
+ * Converte valor monetário extraído de texto externo que pode usar formato BR ("1.850,00"),
+ * ponto decimal ("850.00") ou milhar com vírgula + ponto decimal ("42,500.00").
  */
 export function parseFlexibleBRL(input: string): Cents | null {
   const cleaned = input.replace(/R\$|\s/g, "");
+  if (/^-?\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(cleaned)) {
+    return parseBRL(cleaned.replace(/,/g, "").replace(".", ","));
+  }
   if (/^-?\d+\.\d{1,2}$/.test(cleaned)) {
     return parseBRL(cleaned.replace(".", ","));
   }

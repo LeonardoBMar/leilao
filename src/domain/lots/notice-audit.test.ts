@@ -95,11 +95,14 @@ describe("auditNoticeText", () => {
     expect(flood?.excerpt).toContain("enchente");
   });
 
-  it("interpreta valores com ponto decimal (R$ 850.00) sem inflar 100x", () => {
+  it("interpreta valores com ponto decimal (R$ 850.00) e notação US (R$ 1,200.50) sem distorção", () => {
     const audit = auditNoticeText(
-      "Taxa administrativa de R$ 850.00 por lote e diária de estadia de R$ 120.50 após o prazo.",
+      "Taxa administrativa de R$ 1,200.50 por lote e diária de estadia de R$ 120.50 após o prazo.",
     );
-    expect(audit.extractedFees.adminFeesCents).toBe(cents(85_000));
+    expect(audit.extractedFees.adminFeesCents).toBe(cents(120_050));
     expect(audit.extractedFees.dailyStorageCents).toBe(cents(12_050));
+
+    const malformed = auditNoticeText("Taxa administrativa de R$ 1000.000 por lote.");
+    expect(malformed.extractedFees.adminFeesCents).toBeNull();
   });
 });
