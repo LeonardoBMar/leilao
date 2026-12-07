@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { cents } from "../money";
+import { matchFipeBrand, matchFipeBrands } from "./fipe/brand-match";
+import { versionTokens } from "./fipe/model-tokens";
 import {
   chooseFipeModels,
   fipeFuelCodes,
@@ -13,16 +15,12 @@ import {
   marketValueOnSave,
   MATCHER_CHANGES,
   MATCHER_VERSION,
-  matchFipeBrand,
-  matchFipeBrands,
   MAX_FAMILY_CANDIDATES,
   needsRematch,
-  parseFipeMonth,
   pickFipeTable,
   rematchAllBelow,
   resolveFipeBrandAndModel,
   settleFipeValue,
-  versionTokens,
 } from "./fipe-match";
 
 const options = (labels: readonly string[]): FipeOption[] =>
@@ -367,12 +365,6 @@ describe("mês de referência", () => {
     expect(pickFipeTable(new Date("2026-11-01"), tables)?.code).toBe("338");
     expect(pickFipeTable(new Date("2026-01-01"), tables)?.code).toBe("300");
     expect(pickFipeTable(new Date("2020-01-01"), tables)?.code).toBe("300");
-  });
-
-  it("lê o mês como a FIPE escreve", () => {
-    expect(parseFipeMonth("outubro/2026 ")).toEqual(new Date("2026-10-01"));
-    expect(parseFipeMonth("março de 2025")).toEqual(new Date("2025-03-01"));
-    expect(parseFipeMonth("13/2026")).toBeNull();
   });
 });
 

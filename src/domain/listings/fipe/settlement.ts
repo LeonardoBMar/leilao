@@ -2,11 +2,11 @@ import { type Cents, cents } from "../../money";
 import { fuelOf } from "../criteria";
 import { percentile } from "../estimates";
 import { normalizePlaceName } from "../place";
-import { fipeVehicleType } from "./tables";
+import { fipeVehicleTypes } from "./tables";
 import type { FipeMatch, FipeModelChoice, FipeValue, FipeVehicle, FipeVehicleIdentity } from "./types";
 
 /** Família só vale se as versões forem parecidas: P75 ÷ P25 até 1,35 (Gol 1.0 e Gol GTi não viram um número só). */
-export const MAX_FAMILY_SPREAD = 1.35;
+const MAX_FAMILY_SPREAD = 1.35;
 
 export function settleFipeValue(choice: FipeModelChoice, values: ReadonlyMap<string, FipeValue>): FipeMatch | null {
   if (choice.kind === "none") return null;
@@ -70,7 +70,9 @@ export function rematchAllBelow(): number {
  */
 export function fipeVehicleIdentity(vehicle: FipeVehicle): FipeVehicleIdentity | null {
   const { brand, model, modelYear, fuel, category } = vehicle;
-  if (brand === null || modelYear === null || category === null || fipeVehicleType(category) === null) return null;
+  if (brand === null || modelYear === null || category === null || fipeVehicleTypes(category).length === 0) {
+    return null;
+  }
   const identity = {
     brand: normalizePlaceName(brand),
     model: model === null ? null : normalizePlaceName(model) || null,
