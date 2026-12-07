@@ -28,18 +28,19 @@ describe("apiImportLotSchema", () => {
     expect(apiImportLotSchema.safeParse({ ...basePayload, lotUrl: "file:///etc/passwd" }).success).toBe(false);
   });
 
-  it("impõe os mesmos invariantes de lotInputSchema (anos, lance positivo e tamanhos máximos)", () => {
+  it("impõe os mesmos invariantes de lotInputSchema (anos, lance/FIPE positivos e tamanhos máximos)", () => {
     expect(apiImportLotSchema.safeParse({ ...basePayload, manufactureYear: 2023, modelYear: 2022 }).success).toBe(
       false,
     );
     expect(apiImportLotSchema.safeParse({ ...basePayload, currentBidCents: 0 }).success).toBe(false);
+    expect(apiImportLotSchema.safeParse({ ...basePayload, fipeValueCents: 0 }).success).toBe(false);
     expect(apiImportLotSchema.safeParse({ ...basePayload, lotNumber: "1".repeat(31) }).success).toBe(false);
     expect(apiImportLotSchema.safeParse({ ...basePayload, model: "A".repeat(81) }).success).toBe(false);
   });
 });
 
 describe("confirmImportFormSchema", () => {
-  it("valida fipeRefMonth no formato YYYY-MM e invariantes de ano e lance", () => {
+  it("valida fipeRefMonth no formato YYYY-MM, startsAtIso e invariantes de ano, lance e FIPE", () => {
     const base = {
       auctioneer: "Copart",
       auctionName: "Copart SP",
@@ -51,10 +52,13 @@ describe("confirmImportFormSchema", () => {
     expect(confirmImportFormSchema.safeParse({ ...base, fipeRefMonth: "2026-11" }).success).toBe(true);
     expect(confirmImportFormSchema.safeParse({ ...base, fipeRefMonth: "2026-13" }).success).toBe(false);
     expect(confirmImportFormSchema.safeParse({ ...base, fipeRefMonth: "2026-99-01" }).success).toBe(false);
+    expect(confirmImportFormSchema.safeParse({ ...base, startsAtIso: "2026-11-28T17:00:00.000Z" }).success).toBe(true);
+    expect(confirmImportFormSchema.safeParse({ ...base, startsAtIso: "data-invalida" }).success).toBe(false);
     expect(confirmImportFormSchema.safeParse({ ...base, manufactureYear: "2023", modelYear: "2022" }).success).toBe(
       false,
     );
     expect(confirmImportFormSchema.safeParse({ ...base, currentBid: "0" }).success).toBe(false);
+    expect(confirmImportFormSchema.safeParse({ ...base, fipeValue: "0" }).success).toBe(false);
     expect(confirmImportFormSchema.safeParse({ ...base, lotNumber: "1".repeat(31) }).success).toBe(false);
   });
 });

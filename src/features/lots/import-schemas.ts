@@ -83,7 +83,7 @@ export const confirmImportFormSchema = z
     currentBid: optionalPositiveBrlAmount(),
     commissionRateBps: optionalPercentBps,
     otherFees: optionalBrlAmount("Outras taxas inválidas."),
-    fipeValue: optionalBrlAmount("Valor FIPE inválido."),
+    fipeValue: optionalPositiveBrlAmount("Valor FIPE inválido."),
     fipeRefMonth: optionalText().refine(
       (v) => v === undefined || /^\d{4}-(0[1-9]|1[0-2])$/.test(v),
       "Mês FIPE inválido.",
@@ -92,7 +92,10 @@ export const confirmImportFormSchema = z
     state: optionalText()
       .transform((v) => (v ? v.toUpperCase() : undefined))
       .refine((v) => v === undefined || /^[A-Z]{2}$/.test(v), "UF inválida."),
-    startsAtIso: boundedOptionalText(40),
+    startsAtIso: boundedOptionalText(40).refine(
+      (v) => v === undefined || !Number.isNaN(Date.parse(v)),
+      "Data do leilão inválida.",
+    ),
     lotUrl: optionalUrl(),
     notes: boundedOptionalText(5_000),
   })
@@ -139,7 +142,7 @@ export const apiImportLotSchema = z
     currentBidCents: z.number().int().min(1).max(500_000_000).nullable().optional(),
     commissionRateBps: z.number().int().min(0).max(3_000).nullable().optional(),
     otherFeesCents: z.number().int().min(0).max(50_000_000).nullable().optional(),
-    fipeValueCents: z.number().int().min(0).max(500_000_000).nullable().optional(),
+    fipeValueCents: z.number().int().min(1).max(500_000_000).nullable().optional(),
     city: z.string().trim().max(80).nullable().optional(),
     state: z
       .string()
