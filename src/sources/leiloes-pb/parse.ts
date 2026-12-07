@@ -1,9 +1,10 @@
 import { cleanDescription, normalizeNotes, parseConditionNotes, worstDamage } from "@/domain/listings/condition";
 import { normalizePlaceName, splitBrandModel, stateCode } from "@/domain/listings/place";
 import type { ListingCategory, ListingInput, ListingStatus } from "@/domain/listings/types";
-import { bps, type Cents, sumCents } from "@/domain/money";
+import { sumCents } from "@/domain/money";
 
 import { SUPORTE_LEILOES_IMAGE_ORIGIN } from "../image-origins";
+import { filterOriginUrls, parsePositiveDecimalReais, percentToBps, positiveDecimalText } from "../shared/coerce";
 import {
   decodeHtmlEntities,
   escapeRegExp,
@@ -11,50 +12,30 @@ import {
   htmlToLines,
   htmlToText as plain,
   nonEmpty,
+  parseBrasiliaDateTime,
   parseYear,
-  reaisToCents,
-  uniqueNonEmpty as unique,
 } from "../shared/extract";
 import { redactVehicleIds } from "../shared/redact";
 import { categoryOfVehicle } from "../shared/vehicle-category";
 import type { ListingDetails } from "../types";
-import { type LeiloesPbPageLot, leiloesPbPageLotSchema, type LeiloesPbRaw, leiloesPbRawSchema } from "./schema";
+import { LEILOES_PB_CONFIG, suporteLeiloesListingUrl,type SuporteLeiloesSiteConfig } from "./discover";
+import { type LeiloesPbPageLot, leiloesPbPageLotSchema, type LeiloesPbRaw, readLeiloesPbRaw } from "./schema";
 
-export const LEILOES_PB_BASE_URL = "https://www.leiloespb.com.br";
-export const LEILOES_PB_NAME = "Leilões PB";
-
-/** Página inicial: lista os eventos (leilões) com lotes abertos. */
-export const LEILOES_PB_HOME_URL = `${LEILOES_PB_BASE_URL}/`;
-
-/** Configuração de um site da plataforma Suporte Leilões (ex.: Leilões PB, Leilão Brasil; D-67, D-99). */
-export type SuporteLeiloesSiteConfig = {
-  baseUrl: string;
-  /** Pasta do site no servidor de arquivos da plataforma (ex.: `"leiloespbcombr"`). */
-  photoFolder: string;
-};
-
-export const LEILOES_PB_CONFIG: SuporteLeiloesSiteConfig = {
-  baseUrl: LEILOES_PB_BASE_URL,
-  photoFolder: "leiloespbcombr",
-};
-
-/** Monta URL canônica do lote num site Suporte Leilões. */
-export const suporteLeiloesListingUrl = (baseUrl: string, lotId: string) =>
-  `${baseUrl}/eventos/leilao/leilao/lote/${lotId}/lote`;
-
-/** Monta URL da página de lotes do evento num site Suporte Leilões. */
-export const suporteLeiloesAuctionUrl = (baseUrl: string, auctionId: string, page: number) =>
-  `${baseUrl}/eventos/leilao/${auctionId}/leilao?page=${page}`;
-
-/**
- * Anúncio = lote, pelo id do site. O endereço do site é `/eventos/leilao/{slug do leilão}/lote/{id}/{slug do lote}`,
- * mas os dois slugs podem ser qualquer texto: a página só depende do id.
- */
-export const leiloesPbListingUrl = (lotId: string) => suporteLeiloesListingUrl(LEILOES_PB_BASE_URL, lotId);
-
-/** Página `page` da lista de lotes do evento (48 por página); o slug do evento também pode ser qualquer texto. */
-export const leiloesPbAuctionUrl = (auctionId: string, page: number) =>
-  suporteLeiloesAuctionUrl(LEILOES_PB_BASE_URL, auctionId, page);
+export {
+  LEILOES_PB_BASE_URL,
+  LEILOES_PB_CONFIG,
+  LEILOES_PB_HOME_URL,
+  LEILOES_PB_NAME,
+  type LeiloesPbAuctionPage,
+  leiloesPbAuctionUrl,
+  leiloesPbListingUrl,
+  parseLeiloesPbAuctionPage,
+  parseLeiloesPbHome,
+  suporteLeiloesAuctionUrl,
+  suporteLeiloesListingUrl,
+  type SuporteLeiloesSiteConfig,
+} from "./discover";
+export { readLeiloesPbRaw } from "./schema";
 
 /** Prefixo de fotos do lote no servidor de arquivos da plataforma Suporte Leilões. */
 const photoPrefixOf = (photoFolder: string) => `${SUPORTE_LEILOES_IMAGE_ORIGIN}/${photoFolder}/bens/`;
@@ -74,43 +55,8 @@ const STATUS_BY_CODE: Record<number, { status: ListingStatus; label: string }> =
   100: { status: "sold", label: "Vendido" },
 };
 
-/**
- * Subcategorias de veículo dos cartões do evento, vistas nos eventos de 09-10/2026. "Outros" (do menu "Veículos") fica
- * de fora: o único lote visto era uma retroescavadeira de leilão judicial.
- */
-const VEHICLE_SUBCATEGORIES = new Set(["CARROS", "UTILITARIO", "MOTOS", "PESADOS", "PICKUP"]);
-
 /** Fuso do site (`America/Fortaleza`, `America/Sao_Paulo`): UTC−3, sem horário de verão desde 2019. */
 const UTC_MINUS_3_ZONES = new Set(["America/Fortaleza", "America/Sao_Paulo", "America/Recife", "America/Bahia"]);
-
-/**
- * Ids dos eventos listados na página inicial, na ordem do site, sem repetir. `null`: a página não tem a seção de
- * eventos (o site mudou), nunca "nenhum evento" sem conferir.
- */
-export function parseLeiloesPbHome(html: string): string[] | null {
-  if (!/<section[^>]*id="eventos"/.test(html)) return null;
-  return unique([...html.matchAll(/href="\/eventos\/leilao\/(\d+)\//g)].map(([, id]) => id ?? ""));
-}
-
-export type LeiloesPbAuctionPage = {
-  /** Lotes de veículo da página (pela subcategoria do cartão); imóveis e bens diversos ficam de fora. */
-  lotIds: string[];
-  /** Maior página citada na paginação. */
-  lastPage: number;
-};
-
-/** Página da lista de lotes de um evento. `null`: não é a página deste evento. */
-export function parseLeiloesPbAuctionPage(html: string, auctionId: string): LeiloesPbAuctionPage | null {
-  if (!html.includes(`#/auditorio/${auctionId}"`)) return null;
-  const lotIds: string[] = [];
-  for (const card of html.split('<article class="lote-main').slice(1)) {
-    const lotId = /\/lote\/(\d+)\//.exec(card)?.[1];
-    const subcategory = normalizePlaceName(plain(/<h3>([^<]*)<\/h3>/.exec(card)?.[1] ?? ""));
-    if (lotId && VEHICLE_SUBCATEGORIES.has(subcategory)) lotIds.push(lotId);
-  }
-  const pages = [...html.matchAll(/href="\?page=(\d+)"/g)].map(([, page]) => Number(page));
-  return { lotIds: unique(lotIds), lastPage: Math.max(1, ...pages) };
-}
 
 /** Lê a página do lote. `null`: falta o `var lote` ou ele está fora do formato (o site mudou). */
 export function parseLeiloesPbLotPage(
@@ -133,11 +79,11 @@ export function parseLeiloesPbLotPage(
     seller: nonEmpty(plain(/<strong>Comitente<\/strong>\s*<p>([^<]*)<\/p>/.exec(html)?.[1] ?? "")),
     statusCode: lot.status,
     closedAt: lot.dataFechamento,
-    finalBid: moneyText(lot.valorArremate),
-    currentBid: moneyText(lot.valorLanceAtual),
+    finalBid: positiveDecimalText(lot.valorArremate),
+    currentBid: positiveDecimalText(lot.valorLanceAtual),
     bidCount: lot.totalLances,
-    minimumBid: moneyText(lot.valorInicial),
-    marketValue: moneyText(lot.valorMercado),
+    minimumBid: positiveDecimalText(lot.valorInicial),
+    marketValue: positiveDecimalText(lot.valorMercado),
     ...feesOf(lot),
     photos: photosOf(html, config.photoFolder),
   };
@@ -161,18 +107,22 @@ function feesOf(lot: LeiloesPbPageLot): Pick<LeiloesPbRaw, "commissionPercent" |
     (fee) => fee.imposto.tipo === 1 && /COMISS/i.test(normalizeNotes(fee.imposto.nome ?? "")),
   );
   return {
-    commissionPercent: commission ? moneyText(commission.imposto.valor) : null,
+    commissionPercent: commission ? positiveDecimalText(commission.imposto.valor) : null,
     fixedFees: fees
       .filter((fee) => fee.imposto.tipo === 2)
-      .map((fee) => moneyText(fee.valor))
+      .map((fee) => positiveDecimalText(fee.valor))
       .filter((value) => value !== null),
   };
 }
 
 /** Fotos da galeria do lote, na ordem do site, sem repetir. */
 function photosOf(html: string, photoFolder: string): string[] {
-  const pattern = new RegExp(`(?:src|href)="(${escapeRegExp(photoPrefixOf(photoFolder))}[^"]+)"`, "g");
-  return unique([...html.matchAll(pattern)].map(([, url]) => decodeHtmlEntities(url ?? "")));
+  const prefix = photoPrefixOf(photoFolder);
+  const pattern = new RegExp(`(?:src|href)="(${escapeRegExp(prefix)}[^"]+)"`, "g");
+  return filterOriginUrls(
+    [...html.matchAll(pattern)].map(([, url]) => decodeHtmlEntities(url ?? "")),
+    prefix,
+  );
 }
 
 /** Dado bruto → anúncio no formato único. */
@@ -185,9 +135,8 @@ export function buildLeiloesPbListing(
   const auctionAt = siteDate(raw.auctionStartsAt);
   const status = mapStatus(raw.statusCode, auctionAt, now);
   const bidCount = raw.bidCount ?? 0;
-  const bid = money(raw.finalBid) ?? money(raw.currentBid);
-  const fees = raw.fixedFees.map(money).filter((fee) => fee !== null);
-  const commission = raw.commissionPercent === null ? null : Number(raw.commissionPercent);
+  const bid = parsePositiveDecimalReais(raw.finalBid) ?? parsePositiveDecimalReais(raw.currentBid);
+  const fees = raw.fixedFees.map(parsePositiveDecimalReais).filter((fee) => fee !== null);
 
   return {
     externalId: raw.lotId,
@@ -223,11 +172,11 @@ export function buildLeiloesPbListing(
     status,
     sourceStatus: statusLabel(raw.statusCode),
     currentBid: bidCount === 0 ? null : bid,
-    minimumBid: money(raw.minimumBid),
+    minimumBid: parsePositiveDecimalReais(raw.minimumBid),
     bidCount,
-    marketValue: money(raw.marketValue),
+    marketValue: parsePositiveDecimalReais(raw.marketValue),
     costs: {
-      commissionRate: commission !== null && Number.isFinite(commission) ? bps(Math.round(commission * 100)) : null,
+      commissionRate: percentToBps(raw.commissionPercent),
       dispatcherFee: null,
       removalFee: null,
       storageFee: null,
@@ -249,11 +198,6 @@ export function leiloesPbDetailsFromRaw(raw: unknown, now: Date): ListingDetails
     status: mapStatus(parsed.statusCode, siteDate(parsed.auctionStartsAt), now),
     sourceStatus: statusLabel(parsed.statusCode),
   };
-}
-
-export function readLeiloesPbRaw(raw: unknown): LeiloesPbRaw | null {
-  const parsed = leiloesPbRawSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
 }
 
 function mapStatus(code: number | null, auctionAt: Date | null, now: Date): ListingStatus {
@@ -363,12 +307,13 @@ export function parseLeiloesPbTitle(title: string, now: Date): LeiloesPbVehicle 
   const brand = split.brand === null ? null : split.brand.toUpperCase();
   const fuels = [...normalizeNotes(name).matchAll(FUEL)].map(([fuel]) => fuel);
   const fuel = fuels.at(-1);
+  const maxYear = now.getUTCFullYear() + 1;
   return {
     name,
     brand: nonEmpty(brand ?? ""),
     model: split.brand === null ? null : split.model,
-    manufactureYear: toYear(years?.[1], now),
-    modelYear: toYear(years?.[2], now),
+    manufactureYear: parseYear(years?.[1], maxYear),
+    modelYear: parseYear(years?.[2], maxYear),
     fuel: fuel === undefined ? null : fuel === "DIES." ? "DIESEL" : fuel,
     salvage,
   };
@@ -378,30 +323,8 @@ function isSalvage(title: string): boolean {
   return /\(SUCATA\)/i.test(title);
 }
 
-function toYear(value: string | undefined, now: Date): number | null {
-  return parseYear(value, now.getUTCFullYear() + 1);
-}
-
 /** "2026-10-02 14:27:59.000000" no fuso informado → instante UTC. Fuso desconhecido: `null` (nunca adivinhado). */
 function siteDate(value: { date: string; timezone: string } | null): Date | null {
   if (value === null || !UTC_MINUS_3_ZONES.has(value.timezone)) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(value.date);
-  if (!match) return null;
-  const [, year, month, day, hour, minute, second] = match.map(Number);
-  if (year === undefined || month === undefined || day === undefined || hour === undefined) return null;
-  const result = new Date(Date.UTC(year, month - 1, day, hour + 3, minute ?? 0, second ?? 0));
-  return Number.isNaN(result.getTime()) ? null : result;
-}
-
-/** Reais em número (24800) ou texto ("24800.00") → texto, para o `raw`; zero e vazio são `null`. */
-function moneyText(value: number | string | null): string | null {
-  if (value === null) return null;
-  const text = String(value).trim();
-  return /^\d+(?:\.\d+)?$/.test(text) && Number(text) > 0 ? text : null;
-}
-
-function money(text: string | null): Cents | null {
-  if (text === null) return null;
-  const value = Number(text);
-  return Number.isFinite(value) && value > 0 ? reaisToCents(value) : null;
+  return parseBrasiliaDateTime(value.date);
 }

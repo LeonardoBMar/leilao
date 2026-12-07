@@ -1,17 +1,15 @@
 import type { Discovery, SourceAdapter, SourceHttp } from "../types";
 import {
-  buildLeiloesPbListing,
   LEILOES_PB_BASE_URL,
   LEILOES_PB_CONFIG,
   LEILOES_PB_NAME,
-  leiloesPbDetailsFromRaw,
   parseLeiloesPbAuctionPage,
   parseLeiloesPbHome,
-  parseLeiloesPbLotPage,
   suporteLeiloesAuctionUrl,
   suporteLeiloesListingUrl,
   type SuporteLeiloesSiteConfig,
-} from "./parse";
+} from "./discover";
+import { buildLeiloesPbListing, leiloesPbDetailsFromRaw, parseLeiloesPbLotPage } from "./parse";
 
 /** Teto de páginas por evento (48 lotes cada), contra uma paginação que não termina. */
 const MAX_PAGES = 10;

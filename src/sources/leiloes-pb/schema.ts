@@ -71,3 +71,8 @@ export const leiloesPbRawSchema = z.object({
   photos: z.array(z.string()),
 });
 export type LeiloesPbRaw = z.infer<typeof leiloesPbRawSchema>;
+
+export function readLeiloesPbRaw(raw: unknown): LeiloesPbRaw | null {
+  const parsed = leiloesPbRawSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
