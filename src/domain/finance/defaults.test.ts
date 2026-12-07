@@ -236,10 +236,13 @@ describe("isUnreviewedDefaultDraft", () => {
     ).toBe(true);
   });
 
-  it("marca falso quando foi editado depois da criação ou teve notas alteradas", () => {
+  it("marca falso quando foi editado depois da criação, é versão clonada (>= 2) ou teve notas alteradas", () => {
     const updatedAt = new Date("2026-10-01T12:05:00Z");
-    expect(isUnreviewedDefaultDraft({ createdAt, updatedAt, notes: defaultNotes })).toBe(false);
-    expect(isUnreviewedDefaultDraft({ createdAt, updatedAt: createdAt, notes: "Revisado manualmente." })).toBe(false);
-    expect(isUnreviewedDefaultDraft({ createdAt, updatedAt: createdAt, notes: null })).toBe(false);
+    expect(isUnreviewedDefaultDraft({ version: 1, createdAt, updatedAt, notes: defaultNotes })).toBe(false);
+    expect(isUnreviewedDefaultDraft({ version: 2, createdAt, updatedAt: createdAt, notes: defaultNotes })).toBe(false);
+    expect(
+      isUnreviewedDefaultDraft({ version: 1, createdAt, updatedAt: createdAt, notes: "Revisado manualmente." }),
+    ).toBe(false);
+    expect(isUnreviewedDefaultDraft({ version: 1, createdAt, updatedAt: createdAt, notes: null })).toBe(false);
   });
 });

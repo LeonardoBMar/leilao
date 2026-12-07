@@ -254,7 +254,13 @@ const DRAFT_CREATION_SKEW_MS = 2_000;
  * Rascunho criado com as premissas padrão (catálogo ou importação) e nunca editado pelo usuário.
  * Usado para alertar antes de fixar em lote diretamente pelo dashboard.
  */
-export function isUnreviewedDefaultDraft(draft: { createdAt: Date; updatedAt: Date; notes: string | null }): boolean {
+export function isUnreviewedDefaultDraft(draft: {
+  version?: number;
+  createdAt: Date;
+  updatedAt: Date;
+  notes: string | null;
+}): boolean {
+  if (draft.version !== undefined && draft.version !== 1) return false;
   const hasAutoNotes =
     Boolean(draft.notes?.startsWith(DEFAULT_DRAFT_NOTES_PREFIX)) ||
     Boolean(draft.notes?.startsWith(IMPORTED_DRAFT_NOTES_PREFIX));
