@@ -295,6 +295,14 @@ describe("buildSuperbidListing", () => {
     expect(listing("car").description).not.toMatch(/Chassi/i);
     expect(listing("car").description).toContain("Quilometragem acima de: 18624");
   });
+
+  it("quilometragem aceita positivo abaixo de 2 milhões e rejeita zero ou absurdo", () => {
+    const withKm = (line: string) =>
+      buildSuperbidListing({ ...raw("car"), description: [line] }, now).vehicle.mileageKm;
+    expect(withKm("Quilometragem: 45.200 km")).toBe(45_200);
+    expect(withKm("Quilometragem: 0 km")).toBeNull();
+    expect(withKm("Quilometragem: 2.000.000 km")).toBeNull();
+  });
 });
 
 describe("parseSuperbidTitle", () => {
