@@ -21,7 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui";
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import { isStateCode, STATE_NAMES } from "@/domain/research/states";
 import { formatBRL, formatDate, formatKm, formatRatio } from "@/lib/format";
 import { cn } from "@/lib/utils";

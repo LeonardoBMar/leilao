@@ -2,8 +2,8 @@ import "server-only";
 
 import { finalBidOf, goneStatus, observationChanged } from "@/domain/listings/collect";
 import { listingSearchText } from "@/domain/listings/criteria";
-import { marketValueOnSave, MIN_PLAUSIBLE_MARKET_VALUE_CENTS } from "@/domain/listings/fipe-match";
 import { type Coordinates, distanceKm } from "@/domain/listings/geo";
+import { marketValueOnSave, MIN_PLAUSIBLE_MARKET_VALUE_CENTS } from "@/domain/listings/market-value";
 import { inferOrigin } from "@/domain/listings/origin";
 import { municipalityKey, resolveMunicipalityLookup } from "@/domain/listings/place";
 import { DEFAULT_REGION, type RegionConfig, resolveRegion } from "@/domain/listings/region";

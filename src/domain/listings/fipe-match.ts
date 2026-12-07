@@ -822,48 +822,12 @@ export function parseFipeMonth(text: string): Date | null {
   return match?.[2] && month >= 0 ? new Date(Date.UTC(Number(match[2]), month, 1)) : null;
 }
 
-export const MARKET_VALUE_ORIGINS = ["source", "fipe_version", "fipe_family"] as const satisfies readonly (
-  "source" | FipeMatch["origin"]
-)[];
-export type MarketValueOrigin = (typeof MARKET_VALUE_ORIGINS)[number];
-
-type VehicleIdentity = {
-  brand: string | null;
-  model: string | null;
-  modelYear: number | null;
-  category: string | null;
-  fuel?: string | null;
-};
-
-/**
- * O que a nova leitura de um anúncio faz com o valor de mercado gravado:
- * - `source`: a fonte informou; vale o dela.
- * - `clear`: sem valor e pendente de casamento (anúncio novo, a fonte deixou de informar, ou o veículo mudou e o
- *   valor casado não serve mais).
- * - `keep`: a fonte não informa e o valor casado na FIPE (ou a tentativa sem sucesso) continua valendo.
- */
-/**
- * Piso de valor de mercado plausível (R$ 100,00): descarta valores simbólicos (R$ 0,01 / R$ 1,00) vindos de sites
- * e garante matematicamente que `round(price_cents * 10000 / market_value_cents)` nunca estoura `int4`.
- */
-export const MIN_PLAUSIBLE_MARKET_VALUE_CENTS = 10_000;
-
-export function marketValueOnSave(
-  previous: (VehicleIdentity & { origin: MarketValueOrigin | null }) | null,
-  input: VehicleIdentity & { marketValue: Cents | null },
-): { kind: "source"; value: Cents } | { kind: "clear" } | { kind: "keep" } {
-  const sourceValue =
-    input.marketValue !== null && input.marketValue >= MIN_PLAUSIBLE_MARKET_VALUE_CENTS ? input.marketValue : null;
-  if (sourceValue !== null) return { kind: "source", value: sourceValue };
-  if (previous === null || previous.origin === "source") return { kind: "clear" };
-  const changed =
-    previous.brand !== input.brand ||
-    previous.model !== input.model ||
-    previous.modelYear !== input.modelYear ||
-    previous.category !== input.category ||
-    fuelOf(previous.fuel ?? null) !== fuelOf(input.fuel ?? null);
-  return changed ? { kind: "clear" } : { kind: "keep" };
-}
+export {
+  MARKET_VALUE_ORIGINS,
+  marketValueOnSave,
+  type MarketValueOrigin,
+  MIN_PLAUSIBLE_MARKET_VALUE_CENTS,
+} from "./market-value";
 
 /**
  * Versão da regra de escolha (D-49). Suba sempre que `chooseFipeModels`, `matchFipeBrand`, os tipos ou os combustíveis

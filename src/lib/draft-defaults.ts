@@ -7,8 +7,8 @@ import {
   type UserDefaultOverrides,
 } from "@/domain/finance/defaults";
 import type { ConditionFlag, DamageLevel } from "@/domain/listings/condition";
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
 import { distanceKm } from "@/domain/listings/geo";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import { DEFAULT_REGION, type RegionConfig } from "@/domain/listings/region";
 import { type Bps, bps, type Cents, cents } from "@/domain/money";
 

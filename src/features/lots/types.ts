@@ -1,7 +1,7 @@
 import type { ImportPreviewResult } from "@/domain/import/universal";
 import type { ConditionFlag, DamageLevel, InspectionResult } from "@/domain/listings/condition";
 import type { LimitFit, PriceEstimate } from "@/domain/listings/estimates";
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import type { VehicleOrigin } from "@/domain/listings/origin";
 import type { RelistHistory } from "@/domain/listings/relist";
 import type { LotBidStep } from "@/domain/lots/bid-history";

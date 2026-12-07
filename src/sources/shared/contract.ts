@@ -1,4 +1,4 @@
-import { MIN_PLAUSIBLE_MARKET_VALUE_CENTS } from "@/domain/listings/fipe-match";
+import { MIN_PLAUSIBLE_MARKET_VALUE_CENTS } from "@/domain/listings/market-value";
 import { LISTING_STATUSES, type ListingInput, toListingCategory } from "@/domain/listings/types";
 import { MAX_BPS, MAX_CENTS } from "@/domain/money";
 

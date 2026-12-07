@@ -1,6 +1,6 @@
 import type { DamageLevel } from "@/domain/listings/condition";
 import type { PriceEstimate } from "@/domain/listings/estimates";
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import { type Bps, bps, BRL_MONEY_CAPTURE, type Cents, cents, parseFlexibleBRL } from "@/domain/money";
 import { redactVehicleIds } from "@/domain/redact";
 

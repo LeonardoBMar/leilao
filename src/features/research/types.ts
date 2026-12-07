@@ -2,7 +2,7 @@ import type { Route } from "next";
 
 import type { DamageLevel } from "@/domain/listings/condition";
 import type { ComparableLevel, EstimateConfidence, EstimateSale, EstimateTarget } from "@/domain/listings/estimates";
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import type { VehicleOrigin } from "@/domain/listings/origin";
 import type { Cents } from "@/domain/money";
 import type { Evaluation } from "@/domain/research/evaluate";

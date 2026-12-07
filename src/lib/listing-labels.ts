@@ -1,6 +1,6 @@
 import type { ConditionFlag, DamageLevel, InspectionResult } from "@/domain/listings/condition";
 import type { ComparableLevel, EstimateConfidence, LimitFit, PriceEstimate } from "@/domain/listings/estimates";
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import type { ListingStatus } from "@/domain/listings/types";
 import { formatShortMonth } from "@/lib/format";
 

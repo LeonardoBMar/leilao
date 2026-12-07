@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import type { Cents } from "@/domain/money";
 
 import { createFipeCatalog } from "./catalog";

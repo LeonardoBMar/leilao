@@ -2,8 +2,8 @@ import type { CatalogAuctionState, CatalogAuctionStats } from "@/domain/listings
 import type { ConditionFlag, DamageLevel, InspectionResult } from "@/domain/listings/condition";
 import type { LimitEstimate, LimitFit, PriceEstimate } from "@/domain/listings/estimates";
 import type { ListingFacets } from "@/domain/listings/facets";
-import type { MarketValueOrigin } from "@/domain/listings/fipe-match";
 import type { CollectorHealth } from "@/domain/listings/health";
+import type { MarketValueOrigin } from "@/domain/listings/market-value";
 import type { RelistHistory } from "@/domain/listings/relist";
 import type { ListingStatus } from "@/domain/listings/types";
 import type { Cents } from "@/domain/money";

@@ -3,7 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import { DAMAGE_LEVELS } from "@/domain/listings/condition";
-import { MARKET_VALUE_ORIGINS } from "@/domain/listings/fipe-match";
+import { MARKET_VALUE_ORIGINS } from "@/domain/listings/market-value";
 import { cents } from "@/domain/money";
 import { SALE_BIDS_WINDOW_HOURS } from "@/domain/research/sale-bids";
 import { isStateCode } from "@/domain/research/states";
