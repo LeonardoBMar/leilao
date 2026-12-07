@@ -7,6 +7,7 @@ import { bps, type Cents } from "@/domain/money";
 import { err, ok, type Result } from "@/lib/result";
 
 import { SUPERBID_IMAGE_ORIGIN } from "../image-origins";
+import { parseMileageKm } from "../shared/coerce";
 import { splitDetranVehicle } from "../shared/detran-vehicle";
 import { htmlToLines, nonEmpty, parseJson, parseYear as toYear, plainUpper, reaisToCents } from "../shared/extract";
 import { redactVehicleIds } from "../shared/redact";
@@ -304,7 +305,7 @@ function labeledOf(lines: readonly string[]): Labeled {
       else found.model ??= value;
     } else if (label === "MARCA") found.brand ??= value;
     else if (label === "VEICULO") found.vehicle ??= value;
-    else if (label.startsWith("QUILOMETRAGEM") || label === "KM") found.mileageKm ??= mileageOf(value);
+    else if (label.startsWith("QUILOMETRAGEM") || label === "KM") found.mileageKm ??= parseMileageKm(value);
     else if (label === "COR") found.color ??= value;
     else if (label === "COMBUSTIVEL") found.fuel ??= value;
   }
@@ -331,12 +332,6 @@ function yearsOf(text: string): Years {
   if (pair) return { manufactureYear: toYear(pair[1]), modelYear: toYear(pair[2]) };
   const single = /\b((?:19|20)\d{2})\b/.exec(text);
   return { manufactureYear: null, modelYear: toYear(single?.[1]) };
-}
-
-function mileageOf(text: string): number | null {
-  const digits = /\d[\d.]*/.exec(text)?.[0]?.replace(/\./g, "");
-  const km = digits === undefined ? Number.NaN : Number(digits);
-  return Number.isSafeInteger(km) && km > 0 && km < 2_000_000 ? km : null;
 }
 
 /** Marcas de duas palavras que o título escreve com espaço. */

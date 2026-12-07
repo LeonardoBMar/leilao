@@ -11,6 +11,7 @@ import { formatDate } from "@/lib/format";
 import { err, ok, type Result } from "@/lib/result";
 
 import { PATIO_IMAGE_ORIGIN } from "../image-origins";
+import { parseMileageKm } from "../shared/coerce";
 import { brasiliaDateUtc, decodeHtmlEntities, extractNextFlightJson, htmlToLines } from "../shared/extract";
 import { redactVehicleIds } from "../shared/redact";
 import type { ListingDetails, ParseError } from "../types";
@@ -244,7 +245,7 @@ function fromRaw(raw: PatioRaw, photoUrls: string[], now: Date): ListingInput {
       fipeName: field("version"),
       modelYear: toYear(field("modelYear")),
       manufactureYear: toYear(field("manufactureYear")),
-      mileageKm: toKm(field("mileage")),
+      mileageKm: parseMileageKm(field("mileage")),
       fuel: field("fuel"),
       color: field("color"),
       category: categoryOf(field("category"), lote.categoria),
@@ -476,11 +477,6 @@ function money(text: string | null | undefined): Cents | null {
 function toYear(value: string | null): number | null {
   const year = Number(value?.match(/\d{4}/)?.[0]);
   return Number.isInteger(year) && year >= 1900 && year <= 2100 ? year : null;
-}
-
-function toKm(value: string | null): number | null {
-  const digits = value?.replace(/\D/g, "") ?? "";
-  return digits === "" ? null : Number(digits);
 }
 
 function toYesNo(value: string | null): boolean | null {

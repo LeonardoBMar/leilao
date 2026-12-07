@@ -222,12 +222,12 @@ describe("situações do site e compatibilidade com raw legado", () => {
     expect(parseOk(directSalePage, yardAddress, new Date("2026-11-26T00:00:00Z")).status).toBe("unknown");
   });
 
-  it("registra o comportamento atual de toKm antes da unificação (zero e acima de 2M)", () => {
+  it("quilometragem aplica teto de 2 milhões e descarta zero via parseMileageKm", () => {
     const kmOf = (line: string) =>
       parseOk(nextFlightPage({ initialLote: { ...baseLote, descricao: `<p>${line}</p>` } })).vehicle.mileageKm;
     expect(kmOf("KM: 45.200 km")).toBe(45_200);
-    expect(kmOf("KM: 0 km")).toBe(0);
-    expect(kmOf("KM: 2.500.000 km")).toBe(2_500_000);
+    expect(kmOf("KM: 0 km")).toBeNull();
+    expect(kmOf("KM: 2.500.000 km")).toBeNull();
   });
 
   it("patioDetailsFromRaw ainda lê raw legado (formato PHP) para o db:reparse", () => {
