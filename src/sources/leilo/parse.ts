@@ -11,10 +11,10 @@ import {
 } from "@/domain/listings/condition";
 import { splitBrandModel } from "@/domain/listings/place";
 import { type ListingInput, type ListingStatus, toListingCategory } from "@/domain/listings/types";
-import { bps } from "@/domain/money";
 import { err, ok, type Result } from "@/lib/result";
 
 import { LEILO_IMAGE_ORIGIN } from "../image-origins";
+import { filterOriginUrls, isRecord, parseIsoDate, percentToBps } from "../shared/coerce";
 import { extractAssignedJson, extractJsonLd, parseYear as toYear, reaisToCents } from "../shared/extract";
 import { redactVehicleIds } from "../shared/redact";
 import type { ListingDetails, ParseError } from "../types";
@@ -78,7 +78,7 @@ export function leiloDetailsFromRaw(raw: unknown, now: Date): ListingDetails | n
   if (!lot.success) return null;
   return {
     ...detailsOf(lot.data),
-    status: mapStatus(lot.data.situacao ?? null, toDate(lot.data.dataFim), now),
+    status: mapStatus(lot.data.situacao ?? null, parseIsoDate(lot.data.dataFim), now),
     sourceStatus: lot.data.situacao ?? null,
   };
 }
@@ -94,7 +94,7 @@ function fromLot(lot: LeiloLot, raw: unknown, ld: LeiloVehicleLd | null, now: Da
   const vehicle = lot.veiculo;
   const value = lot.valor;
   const split = splitBrandModel(lot.nome);
-  const endsAt = toDate(lot.dataFim) ?? toDate(ld?.offers?.availabilityEnds);
+  const endsAt = parseIsoDate(lot.dataFim) ?? parseIsoDate(ld?.offers?.availabilityEnds);
   const address = ld?.offers?.availableAtOrFrom?.address;
   const bidCount = value?.lance?.quantidade ?? null;
   const bid = value?.lance?.valor;
@@ -122,11 +122,11 @@ function fromLot(lot: LeiloLot, raw: unknown, ld: LeiloVehicleLd | null, now: Da
     auction: {
       externalId: lot.leilao?.id ?? null,
       name: lot.leilao?.nome ?? null,
-      startsAt: toDate(lot.leilao?.data),
+      startsAt: parseIsoDate(lot.leilao?.data),
     },
     sellerName: lot.comitente?.nome ?? null,
     ...detailsOf(lot),
-    startsAt: toDate(lot.dataInicio) ?? toDate(ld?.offers?.availabilityStarts),
+    startsAt: parseIsoDate(lot.dataInicio) ?? parseIsoDate(ld?.offers?.availabilityStarts),
     endsAt,
     location: {
       yardName: lot.localizacao?.nome ?? ld?.offers?.availableAtOrFrom?.name ?? null,
@@ -141,14 +141,14 @@ function fromLot(lot: LeiloLot, raw: unknown, ld: LeiloVehicleLd | null, now: Da
     bidCount,
     marketValue: vehicle?.valorMercado ? reaisToCents(vehicle.valorMercado) : null,
     costs: {
-      commissionRate: value?.comissaoPorcentagem == null ? null : bps(Math.round(value.comissaoPorcentagem * 100)),
+      commissionRate: percentToBps(value?.comissaoPorcentagem),
       dispatcherFee: centsOrNull(value?.despachante),
       removalFee: centsOrNull(value?.remocao),
       storageFee: centsOrNull(value?.depositoDeBens),
       inspectionFee: centsOrNull(value?.vistoria),
       otherFees: centsOrNull(value?.outros),
     },
-    photoUrls: fromPhotoOrigin(lot.fotosUrls ?? ld?.image ?? []),
+    photoUrls: filterOriginUrls(lot.fotosUrls ?? ld?.image ?? [], PHOTO_ORIGIN),
     raw,
   };
 }
@@ -160,7 +160,7 @@ function fromLd(ld: LeiloVehicleLd, now: Date): ListingInput | null {
   const split = splitBrandModel(ld.name);
   const offers = ld.offers;
   const address = offers?.availableAtOrFrom?.address;
-  const endsAt = toDate(offers?.availabilityEnds);
+  const endsAt = parseIsoDate(offers?.availabilityEnds);
   const availability = offers?.availability?.split("/").at(-1) ?? null;
   const status: ListingStatus = availability === "InStock" ? "open" : mapStatus(null, endsAt, now);
 
@@ -187,7 +187,7 @@ function fromLd(ld: LeiloVehicleLd, now: Date): ListingInput | null {
     sellerName: null,
     description: null,
     condition: EMPTY_CONDITION,
-    startsAt: toDate(offers?.availabilityStarts),
+    startsAt: parseIsoDate(offers?.availabilityStarts),
     endsAt,
     location: {
       yardName: offers?.availableAtOrFrom?.name ?? null,
@@ -210,7 +210,7 @@ function fromLd(ld: LeiloVehicleLd, now: Date): ListingInput | null {
       inspectionFee: null,
       otherFees: null,
     },
-    photoUrls: fromPhotoOrigin(ld.image ?? []),
+    photoUrls: filterOriginUrls(ld.image ?? [], PHOTO_ORIGIN),
     raw: ld,
   };
 }
@@ -261,13 +261,8 @@ function sanitizeRaw(raw: unknown): unknown {
   return { ...next, valor: { ...value, lance } };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const toDate = (value: string | null | undefined) => (value ? new Date(value) : null);
 const toInt = (value: number | null | undefined) => (value == null ? null : Math.round(value));
 const centsOrNull = (value: number | null | undefined) => (value == null ? null : reaisToCents(value));
-const fromPhotoOrigin = (urls: readonly string[]) => urls.filter((url) => url.startsWith(PHOTO_ORIGIN));
 
 function normalizeState(value: string | null | undefined): string | null {
   const state = value?.trim().toUpperCase();
