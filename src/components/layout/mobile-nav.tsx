@@ -8,6 +8,7 @@ import { Button, Dialog, DialogDescription, DialogTitle, DialogTrigger, DrawerCo
 
 import { Brand } from "./brand";
 import { setGuideDialogOpen } from "./guide-dialog-store";
+import { HideOnDashboard } from "./hide-on-dashboard";
 import { type NavBadges, NavLinks } from "./nav-links";
 
 type MobileNavProps = {
@@ -16,12 +17,6 @@ type MobileNavProps = {
   followed?: ReactNode;
   nextAuction?: ReactNode;
 };
-
-function HideOnDashboard({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  if (pathname === "/dashboard") return null;
-  return <>{children}</>;
-}
 
 /**
  * Fecha a gaveta quando o pathname muda (ex.: link nos extras do menu ou navegação programática).

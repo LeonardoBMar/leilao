@@ -25,6 +25,7 @@ import { CommandPalette } from "./command-palette";
 import { getCommandItemsServerSnapshot, getCommandItemsSnapshot, subscribeCommandItems } from "./command-palette-store";
 import { GlobalGuideDialog } from "./global-guide-dialog";
 import { setGuideDialogOpen } from "./guide-dialog-store";
+import { HideOnDashboard } from "./hide-on-dashboard";
 import { MobileNav } from "./mobile-nav";
 import { type NavBadges, NavLinks } from "./nav-links";
 import { resolveRouteContext } from "./route-context";
@@ -93,12 +94,6 @@ function HeaderRouteContext() {
       </ol>
     </nav>
   );
-}
-
-function HideOnDashboard({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  if (pathname === "/dashboard") return null;
-  return <>{children}</>;
 }
 
 /** Atalho de lotes acompanhados quando a sidebar está recolhida (oculto no `/dashboard`). */
