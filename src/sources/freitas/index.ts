@@ -1,3 +1,4 @@
+import { createRunCache } from "../shared/cache";
 import type { DiscoveredListing, Discovery, SourceAdapter, SourceHttp } from "../types";
 import {
   buildFreitasListing,
@@ -49,7 +50,7 @@ type AuctionCache = {
  * sairia da página do lote e de 5 a 10 consultas filtradas. A memória fica presa ao `SourceHttp` da execução e some
  * com ele; a execução seguinte lê de novo (D-40).
  */
-const caches = new WeakMap<SourceHttp, AuctionCache>();
+const cacheOf = createRunCache<AuctionCache>(() => ({ cards: new Map(), labels: new Map() }));
 
 /**
  * Freitas Leiloeiro (freitasleiloeiro.com.br): terceira fonte (docs/PLANO-COLETA.md §2.2, D-40). HTML do servidor,
@@ -132,15 +133,6 @@ async function discover(http: SourceHttp): Promise<Discovery> {
   }
   discovery.listings = [...found.values()];
   return discovery;
-}
-
-function cacheOf(http: SourceHttp): AuctionCache {
-  let cache = caches.get(http);
-  if (!cache) {
-    cache = { cards: new Map(), labels: new Map() };
-    caches.set(http, cache);
-  }
-  return cache;
 }
 
 /** Lembra o resultado por leilão nesta execução; falha não fica guardada (o próximo lote tenta de novo). */
