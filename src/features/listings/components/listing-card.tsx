@@ -1,21 +1,10 @@
-import {
-  Car,
-  CircleAlert,
-  CircleCheck,
-  ClipboardCheck,
-  Clock,
-  ExternalLink,
-  Eye,
-  type LucideIcon,
-  MapPin,
-  TriangleAlert,
-} from "lucide-react";
+import { Car, ClipboardCheck, Clock, ExternalLink, MapPin } from "lucide-react";
 import Image from "next/image";
 
 import { RelistHistoryBlock } from "@/components/listings/relist-history-block";
 import { Badge, ButtonLink, Money } from "@/components/ui";
 import type { LimitFit } from "@/domain/listings/estimates";
-import { type Cents, cents } from "@/domain/money";
+import type { Cents } from "@/domain/money";
 import { formatDateTime, formatKm, formatRatio } from "@/lib/format";
 import {
   CONDITION_FLAG_LABELS,
@@ -28,13 +17,12 @@ import {
   LISTING_STATUS_LABELS,
   LISTING_STATUS_VARIANTS,
   marketValueOriginLabel,
-  priceEvidenceLabel,
 } from "@/lib/listing-labels";
-import { cn } from "@/lib/utils";
 
-import type { ListingListItem } from "../types";
+import type { ListingEstimate, ListingListItem } from "../types";
 import { AddToTrackerButton } from "./add-to-tracker-button";
-import { CompactListingInspect, ListingQuickDrawer } from "./listing-quick-drawer";
+import { CompactCard } from "./compact-listing-card";
+import { ListingQuickDrawer } from "./listing-quick-drawer";
 
 type ListingCardProps = {
   item: ListingListItem;
@@ -52,42 +40,12 @@ type ListingCardProps = {
 export function ListingCard({ item, header, footer, eager = false, compact = false }: ListingCardProps) {
   const isOpen = item.status === "open";
   const bid = isOpen ? (item.currentBid ?? item.minimumBid) : item.finalBid;
-  const ratio = bid !== null && item.marketValue !== null && item.marketValue > 0 ? bid / item.marketValue : null;
-  const marketOrigin = marketValueOriginLabel(item.marketValueOrigin, item.marketValueRefMonth);
-  const fit = item.estimate?.fit ?? null;
 
   if (compact) return <CompactCard item={item} bid={bid} footer={footer} />;
 
   return (
     <article className="grid h-full content-start gap-3.5">
-      <div className="relative aspect-4/3 overflow-hidden rounded-lg bg-surface-subtle">
-        {item.photoUrl ? (
-          // Foto direto da fonte (D-29): sem otimização do Next, que baixaria e guardaria a imagem.
-          <Image
-            src={item.photoUrl}
-            alt=""
-            fill
-            unoptimized
-            loading={eager ? "eager" : "lazy"}
-            sizes="(min-width: 1280px) 33vw, (min-width: 640px) 50vw, 100vw"
-            className="object-cover"
-          />
-        ) : (
-          // A fonte ainda não publicou fotos (o Leilo mostra "Fotos em breve"); a revisita traz quando saírem.
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-subtle">
-            <Car aria-hidden="true" className="size-10" />
-            <span className="text-caption text-muted">{item.status === "open" ? "Fotos em breve" : "Sem fotos"}</span>
-          </div>
-        )}
-        <Badge variant={LISTING_STATUS_VARIANTS[item.status]} className="absolute top-2.5 left-2.5 bg-surface/95">
-          {LISTING_STATUS_LABELS[item.status]}
-        </Badge>
-        {item.lotNumber ? (
-          <span className="absolute top-2.5 right-2.5 flex h-5.5 items-center rounded-sm bg-surface/95 px-2 font-mono text-caption text-foreground-secondary uppercase">
-            Lote {item.lotNumber}
-          </span>
-        ) : null}
-      </div>
+      <ListingPhoto item={item} eager={eager} />
 
       {header}
 
@@ -107,50 +65,7 @@ export function ListingCard({ item, header, footer, eager = false, compact = fal
 
       <RelistHistoryBlock history={item.relist} variant="compact" />
 
-      <div className="grid gap-3 rounded-md border border-border bg-surface-subtle p-3 sm:grid-cols-2">
-        <div className="grid content-start gap-0.5">
-          <p className="text-caption text-muted">
-            {isOpen ? (item.currentBid ? "Lance atual" : "Lance inicial") : "Lance final"}
-          </p>
-          <p className="text-heading-2 font-semibold text-foreground tabular-nums">
-            <Money value={bid} />
-          </p>
-          {item.marketValue !== null ? (
-            <p className="text-caption text-muted tabular-nums">
-              {marketOrigin ? `${marketOrigin} ` : "Mercado "}
-              <Money value={item.marketValue} />
-              {ratio !== null ? ` · ${formatRatio(ratio)}` : null}
-            </p>
-          ) : null}
-        </div>
-
-        {item.estimate ? (
-          <div className="grid content-start gap-0.5 border-t border-border-strong pt-2.5 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-3">
-            <p className="text-caption text-muted">Estimativa</p>
-            <p className="text-body-lg font-semibold text-foreground tabular-nums">
-              {item.estimate.price.kind === "insufficient" ? (
-                <span className="text-caption font-normal text-muted">
-                  Sem base ({item.estimate.price.comparables}/{item.estimate.price.needed})
-                </span>
-              ) : (
-                <Money value={item.estimate.price.median} />
-              )}
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted tabular-nums">
-              {item.estimate.limit.kind === "insufficient" ? (
-                <span>Sem limite</span>
-              ) : item.estimate.limit.maxBid === null ? (
-                <span>Sem lance viável</span>
-              ) : (
-                <span>
-                  Limite <Money value={item.estimate.limit.maxBid} className="font-medium text-foreground-secondary" />
-                </span>
-              )}
-              {fit === null ? null : <Badge variant={LIMIT_FIT_VARIANTS[fit]}>{LIMIT_FIT_LABELS[fit]}</Badge>}
-            </div>
-          </div>
-        ) : null}
-      </div>
+      <ListingPricePanel item={item} isOpen={isOpen} bid={bid} />
 
       <p className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border pt-3 text-label font-normal text-foreground-secondary">
         <span className="flex items-center gap-1.5 tabular-nums">
@@ -183,8 +98,97 @@ export function ListingCard({ item, header, footer, eager = false, compact = fal
   );
 }
 
+function ListingPhoto({ item, eager }: { item: ListingListItem; eager: boolean }) {
+  return (
+    <div className="relative aspect-4/3 overflow-hidden rounded-lg bg-surface-subtle">
+      {item.photoUrl ? (
+        // Foto direto da fonte (D-29): sem otimização do Next, que baixaria e guardaria a imagem.
+        <Image
+          src={item.photoUrl}
+          alt=""
+          fill
+          unoptimized
+          loading={eager ? "eager" : "lazy"}
+          sizes="(min-width: 1280px) 33vw, (min-width: 640px) 50vw, 100vw"
+          className="object-cover"
+        />
+      ) : (
+        // A fonte ainda não publicou fotos (o Leilo mostra "Fotos em breve"); a revisita traz quando saírem.
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-subtle">
+          <Car aria-hidden="true" className="size-10" />
+          <span className="text-caption text-muted">{item.status === "open" ? "Fotos em breve" : "Sem fotos"}</span>
+        </div>
+      )}
+      <Badge variant={LISTING_STATUS_VARIANTS[item.status]} className="absolute top-2.5 left-2.5 bg-surface/95">
+        {LISTING_STATUS_LABELS[item.status]}
+      </Badge>
+      {item.lotNumber ? (
+        <span className="absolute top-2.5 right-2.5 flex h-5.5 items-center rounded-sm bg-surface/95 px-2 font-mono text-caption text-foreground-secondary uppercase">
+          Lote {item.lotNumber}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ListingPricePanel({ item, isOpen, bid }: { item: ListingListItem; isOpen: boolean; bid: Cents | null }) {
+  const ratio = bid !== null && item.marketValue !== null && item.marketValue > 0 ? bid / item.marketValue : null;
+  const marketOrigin = marketValueOriginLabel(item.marketValueOrigin, item.marketValueRefMonth);
+
+  return (
+    <div className="grid gap-3 rounded-md border border-border bg-surface-subtle p-3 sm:grid-cols-2">
+      <div className="grid content-start gap-0.5">
+        <p className="text-caption text-muted">
+          {isOpen ? (item.currentBid ? "Lance atual" : "Lance inicial") : "Lance final"}
+        </p>
+        <p className="text-heading-2 font-semibold text-foreground tabular-nums">
+          <Money value={bid} />
+        </p>
+        {item.marketValue !== null ? (
+          <p className="text-caption text-muted tabular-nums">
+            {marketOrigin ? `${marketOrigin} ` : "Mercado "}
+            <Money value={item.marketValue} />
+            {ratio !== null ? ` · ${formatRatio(ratio)}` : null}
+          </p>
+        ) : null}
+      </div>
+
+      {item.estimate ? <ListingEstimateSummary estimate={item.estimate} fit={item.estimate.fit ?? null} /> : null}
+    </div>
+  );
+}
+
+function ListingEstimateSummary({ estimate, fit }: { estimate: ListingEstimate; fit: LimitFit | null }) {
+  return (
+    <div className="grid content-start gap-0.5 border-t border-border-strong pt-2.5 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-3">
+      <p className="text-caption text-muted">Estimativa</p>
+      <p className="text-body-lg font-semibold text-foreground tabular-nums">
+        {estimate.price.kind === "insufficient" ? (
+          <span className="text-caption font-normal text-muted">
+            Sem base ({estimate.price.comparables}/{estimate.price.needed})
+          </span>
+        ) : (
+          <Money value={estimate.price.median} />
+        )}
+      </p>
+      <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted tabular-nums">
+        {estimate.limit.kind === "insufficient" ? (
+          <span>Sem limite</span>
+        ) : estimate.limit.maxBid === null ? (
+          <span>Sem lance viável</span>
+        ) : (
+          <span>
+            Limite <Money value={estimate.limit.maxBid} className="font-medium text-foreground-secondary" />
+          </span>
+        )}
+        {fit === null ? null : <Badge variant={LIMIT_FIT_VARIANTS[fit]}>{LIMIT_FIT_LABELS[fit]}</Badge>}
+      </div>
+    </div>
+  );
+}
+
 /** Já no Tracker: leva ao lote. Senão, adiciona à análise ou abre direto o rascunho. */
-function TrackerAction({
+export function TrackerAction({
   item,
   openDirectly = false,
   variant,
@@ -231,154 +235,5 @@ function ConditionBadges({ item }: { item: ListingListItem }) {
         </li>
       ) : null}
     </ul>
-  );
-}
-
-const COMPACT_FIT_ICONS = {
-  comfortable: CircleCheck,
-  tight: TriangleAlert,
-  above: CircleAlert,
-} as const satisfies Record<LimitFit, LucideIcon>;
-
-/** Variante em linha (dashboard): miniatura, título legível, lance com provável, limite, evidência e ações. */
-function CompactCard({ item, bid, footer }: { item: ListingListItem; bid: Cents | null; footer: React.ReactNode }) {
-  const fit = item.estimate?.fit ?? null;
-  const FitIcon = fit ? COMPACT_FIT_ICONS[fit] : null;
-  const price = item.estimate?.price;
-  const limit = item.estimate?.limit;
-  const evidence = price ? priceEvidenceLabel(price) : null;
-  const limitOrigin =
-    limit?.kind === "defaults"
-      ? "padrão"
-      : limit?.kind === "estimated"
-        ? `${limit.n} ${limit.n === 1 ? "análise" : "análises"}`
-        : null;
-  const headroom =
-    limit && limit.kind !== "insufficient" && limit.maxBid !== null && price && price.kind !== "insufficient"
-      ? limit.maxBid - price.median
-      : null;
-
-  const fullTitle = item.modelYear ? `${item.title} ${item.modelYear}` : item.title;
-
-  return (
-    <CompactListingInspect
-      item={item}
-      fullTitle={fullTitle}
-      media={
-        item.photoUrl ? (
-          <Image src={item.photoUrl} alt="" fill unoptimized loading="lazy" sizes="8rem" className="object-cover" />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center text-muted-subtle transition-colors group-hover:text-foreground motion-reduce:transition-none">
-            <Car aria-hidden="true" className="size-6" />
-          </div>
-        )
-      }
-      title={
-        <>
-          <span className="line-clamp-2">
-            {item.title}
-            {item.modelYear ? <span className="font-medium text-muted tabular-nums"> {item.modelYear}</span> : null}
-          </span>
-          <Eye
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted-subtle transition-colors duration-150 ease-[var(--ease-out)] group-hover:text-foreground motion-reduce:transition-none"
-          />
-        </>
-      }
-      content={
-        <>
-          {fit !== null || item.damageLevel ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {fit !== null && FitIcon ? (
-                <Badge variant={LIMIT_FIT_VARIANTS[fit]}>
-                  <FitIcon aria-hidden="true" className="size-3 shrink-0" />
-                  {LIMIT_FIT_LABELS[fit]}
-                </Badge>
-              ) : null}
-              {item.damageLevel ? (
-                <Badge variant={DAMAGE_VARIANTS[item.damageLevel]}>{DAMAGE_LABELS[item.damageLevel]}</Badge>
-              ) : null}
-            </div>
-          ) : null}
-
-          <RelistHistoryBlock history={item.relist} variant="inline" className="mt-0.5" />
-
-          <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-2 tabular-nums">
-            <div className="grid gap-0.5">
-              <dt className="text-caption text-muted">Lance</dt>
-              <dd className="text-label font-semibold whitespace-nowrap text-foreground">
-                <Money value={bid} />
-              </dd>
-            </div>
-            {price && price.kind !== "insufficient" ? (
-              <div className="grid gap-0.5">
-                <dt title="Mediana dos arremates comparáveis no catálogo" className="text-caption text-muted">
-                  Provável{evidence ? ` (${evidence})` : ""}
-                </dt>
-                <dd className="text-label font-medium whitespace-nowrap text-foreground-secondary">
-                  <Money value={price.median} />
-                </dd>
-              </div>
-            ) : null}
-            {limit && limit.kind !== "insufficient" ? (
-              <div className="grid gap-0.5">
-                <dt
-                  title="Lance máximo estimado segundo suas premissas de custo e margem"
-                  className="text-caption text-muted"
-                >
-                  Limite{limitOrigin ? ` (${limitOrigin})` : ""}
-                </dt>
-                <dd className="text-label font-medium whitespace-nowrap text-foreground-secondary">
-                  {limit.maxBid !== null ? <Money value={limit.maxBid} /> : "Sem lance viável"}
-                </dd>
-              </div>
-            ) : null}
-            {headroom !== null ? (
-              <div className="grid gap-0.5">
-                <dt
-                  title={
-                    headroom >= 0
-                      ? "Diferença estimada entre o limite e o preço provável"
-                      : "Quanto o preço provável excede o limite estimado"
-                  }
-                  className="text-caption text-muted"
-                >
-                  {headroom >= 0 ? "Folga est." : "Acima est."}
-                </dt>
-                <dd
-                  className={cn(
-                    "text-label font-semibold whitespace-nowrap",
-                    headroom >= 0 ? "text-success" : "text-error",
-                  )}
-                >
-                  <Money value={cents(Math.abs(headroom))} />
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-
-          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted tabular-nums">
-            <span className="inline-flex items-center gap-1.5">
-              <Clock aria-hidden="true" className="size-3.5 shrink-0 text-muted-subtle" />
-              Encerra{" "}
-              {item.endsAt ? <time dateTime={item.endsAt.toISOString()}>{formatDateTime(item.endsAt)}</time> : "—"}
-            </span>
-            {item.city && item.state ? (
-              <span className="inline-flex items-center gap-1.5">
-                <MapPin aria-hidden="true" className="size-3.5 shrink-0 text-muted-subtle" />
-                {item.city}/{item.state}
-                {item.distanceKm === null ? null : ` · ${Math.round(item.distanceKm)} km`}
-              </span>
-            ) : null}
-          </p>
-        </>
-      }
-      actions={
-        <>
-          <TrackerAction item={item} openDirectly variant="secondary" />
-          {footer}
-        </>
-      }
-    />
   );
 }
