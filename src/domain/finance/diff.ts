@@ -130,9 +130,11 @@ function normalizeNotes(value: string | null): string {
   return (value ?? "").trim();
 }
 
-export function diffAnalyses(base: AnalysisDiffSnapshot, target: AnalysisDiffSnapshot): AnalysisDiff {
-  const changes: AnalysisFieldChange[] = [];
-
+function pushMoneyChanges(
+  base: AnalysisDiffSnapshot,
+  target: AnalysisDiffSnapshot,
+  changes: AnalysisFieldChange[],
+): void {
   for (const field of MONEY_FIELDS) {
     const before = moneyValueOf(base, field);
     const after = moneyValueOf(target, field);
@@ -146,84 +148,97 @@ export function diffAnalyses(base: AnalysisDiffSnapshot, target: AnalysisDiffSna
       deltaDays: null,
     });
   }
+}
 
-  if (commissionChanged(base.inputs, target.inputs)) {
-    const sameFixed = base.inputs.commissionMode === "fixed" && target.inputs.commissionMode === "fixed";
-    const samePct = base.inputs.commissionMode === "percentage" && target.inputs.commissionMode === "percentage";
-    const deltaCents =
-      sameFixed && base.inputs.commissionFixed !== null && target.inputs.commissionFixed !== null
-        ? cents(target.inputs.commissionFixed - base.inputs.commissionFixed)
-        : null;
-    const deltaBps =
-      samePct && base.inputs.commissionRateBps !== null && target.inputs.commissionRateBps !== null
-        ? target.inputs.commissionRateBps - base.inputs.commissionRateBps
-        : null;
-    changes.push({
-      field: "commission",
-      before: {
-        kind: "commission",
-        mode: base.inputs.commissionMode,
-        fixed: base.inputs.commissionFixed,
-        rate: base.inputs.commissionRateBps,
-      },
-      after: {
-        kind: "commission",
-        mode: target.inputs.commissionMode,
-        fixed: target.inputs.commissionFixed,
-        rate: target.inputs.commissionRateBps,
-      },
-      deltaCents,
-      deltaBps,
-      deltaDays: null,
-    });
-  }
+function pushCommissionChange(
+  baseInputs: AnalysisInputs,
+  targetInputs: AnalysisInputs,
+  changes: AnalysisFieldChange[],
+): void {
+  if (!commissionChanged(baseInputs, targetInputs)) return;
+  const sameFixed = baseInputs.commissionMode === "fixed" && targetInputs.commissionMode === "fixed";
+  const samePct = baseInputs.commissionMode === "percentage" && targetInputs.commissionMode === "percentage";
+  const deltaCents =
+    sameFixed && baseInputs.commissionFixed !== null && targetInputs.commissionFixed !== null
+      ? cents(targetInputs.commissionFixed - baseInputs.commissionFixed)
+      : null;
+  const deltaBps =
+    samePct && baseInputs.commissionRateBps !== null && targetInputs.commissionRateBps !== null
+      ? targetInputs.commissionRateBps - baseInputs.commissionRateBps
+      : null;
+  changes.push({
+    field: "commission",
+    before: {
+      kind: "commission",
+      mode: baseInputs.commissionMode,
+      fixed: baseInputs.commissionFixed,
+      rate: baseInputs.commissionRateBps,
+    },
+    after: {
+      kind: "commission",
+      mode: targetInputs.commissionMode,
+      fixed: targetInputs.commissionFixed,
+      rate: targetInputs.commissionRateBps,
+    },
+    deltaCents,
+    deltaBps,
+    deltaDays: null,
+  });
+}
 
-  const reserve = rateOrMoneyDelta(
+function pushRateOrMoneyChange(
+  field: "riskReserve" | "desiredMargin",
+  beforeAmount: Cents | null,
+  beforeRate: Bps | null,
+  afterAmount: Cents | null,
+  afterRate: Bps | null,
+  changes: AnalysisFieldChange[],
+): void {
+  const diff = rateOrMoneyDelta(beforeAmount, beforeRate, afterAmount, afterRate);
+  if (!diff.changed) return;
+  changes.push({
+    field,
+    before: { kind: "rate_or_money", amount: beforeAmount, rate: beforeRate },
+    after: { kind: "rate_or_money", amount: afterAmount, rate: afterRate },
+    deltaCents: diff.deltaCents,
+    deltaBps: diff.deltaBps,
+    deltaDays: null,
+  });
+}
+
+function pushHoldDaysChange(baseDays: number | null, targetDays: number | null, changes: AnalysisFieldChange[]): void {
+  if (baseDays === targetDays) return;
+  changes.push({
+    field: "expectedHoldDays",
+    before: { kind: "days", value: baseDays },
+    after: { kind: "days", value: targetDays },
+    deltaCents: null,
+    deltaBps: null,
+    deltaDays: baseDays !== null && targetDays !== null ? targetDays - baseDays : null,
+  });
+}
+
+export function diffAnalyses(base: AnalysisDiffSnapshot, target: AnalysisDiffSnapshot): AnalysisDiff {
+  const changes: AnalysisFieldChange[] = [];
+  pushMoneyChanges(base, target, changes);
+  pushCommissionChange(base.inputs, target.inputs, changes);
+  pushRateOrMoneyChange(
+    "riskReserve",
     base.inputs.riskReserve,
     base.inputs.riskReserveRateBps,
     target.inputs.riskReserve,
     target.inputs.riskReserveRateBps,
+    changes,
   );
-  if (reserve.changed) {
-    changes.push({
-      field: "riskReserve",
-      before: { kind: "rate_or_money", amount: base.inputs.riskReserve, rate: base.inputs.riskReserveRateBps },
-      after: { kind: "rate_or_money", amount: target.inputs.riskReserve, rate: target.inputs.riskReserveRateBps },
-      deltaCents: reserve.deltaCents,
-      deltaBps: reserve.deltaBps,
-      deltaDays: null,
-    });
-  }
-
-  const margin = rateOrMoneyDelta(
+  pushRateOrMoneyChange(
+    "desiredMargin",
     base.inputs.desiredMargin,
     base.inputs.desiredMarginRateBps,
     target.inputs.desiredMargin,
     target.inputs.desiredMarginRateBps,
+    changes,
   );
-  if (margin.changed) {
-    changes.push({
-      field: "desiredMargin",
-      before: { kind: "rate_or_money", amount: base.inputs.desiredMargin, rate: base.inputs.desiredMarginRateBps },
-      after: { kind: "rate_or_money", amount: target.inputs.desiredMargin, rate: target.inputs.desiredMarginRateBps },
-      deltaCents: margin.deltaCents,
-      deltaBps: margin.deltaBps,
-      deltaDays: null,
-    });
-  }
-
-  const baseDays = base.expectedHoldDays ?? null;
-  const targetDays = target.expectedHoldDays ?? null;
-  if (baseDays !== targetDays) {
-    changes.push({
-      field: "expectedHoldDays",
-      before: { kind: "days", value: baseDays },
-      after: { kind: "days", value: targetDays },
-      deltaCents: null,
-      deltaBps: null,
-      deltaDays: baseDays !== null && targetDays !== null ? targetDays - baseDays : null,
-    });
-  }
+  pushHoldDaysChange(base.expectedHoldDays ?? null, target.expectedHoldDays ?? null, changes);
 
   const maxBidDelta = base.maxBid !== null && target.maxBid !== null ? cents(target.maxBid - base.maxBid) : null;
   const viabilityChanged = base.isViable !== null && target.isViable !== null && base.isViable !== target.isViable;
