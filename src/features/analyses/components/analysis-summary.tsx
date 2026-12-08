@@ -8,6 +8,7 @@ import {
   calculateReturnMetrics,
   compareToLimit,
   differenceToLimit,
+  type MaxBidOutcome,
   simulateBid,
 } from "@/domain/finance/calculator";
 import { type Cents, cents, MAX_CENTS, parseBRL } from "@/domain/money";
@@ -55,7 +56,6 @@ export function AnalysisSummary({
   const comparison = compareToLimit(outcome, bid);
   const breakEvenBid = complete ? calculateBreakEvenBid(complete) : null;
 
-  const STEP_CENTS = 50_000;
   function setBidValue(next: Cents) {
     setBidText(formatMoneyInput(next));
   }
@@ -80,34 +80,11 @@ export function AnalysisSummary({
       ? null
       : (market.variants?.find((variant) => variant.level === activeMarketLevel)?.band ?? market.band);
 
-  const quickScenarios: { label: string; value: Cents }[] = [];
-  if (currentBid !== null && currentBid > 0) quickScenarios.push({ label: "Lance atual", value: currentBid });
-  if (activeBand) {
-    quickScenarios.push({ label: "Mediana", value: activeBand.median });
-    quickScenarios.push({ label: "P75", value: activeBand.high });
-  }
-  if (breakEvenBid !== null && breakEvenBid > 0) {
-    quickScenarios.push({ label: "Margem zero", value: breakEvenBid });
-  }
+  const quickScenarios = buildQuickScenarios(currentBid, activeBand, breakEvenBid);
 
   return (
     <Card variant="summary" className="grid gap-5.5 p-5 md:p-7 lg:sticky lg:top-16">
-      <section aria-label="Lance máximo" className="grid gap-1.5">
-        <p className="text-caption text-muted">Lance máximo</p>
-        {outcome.kind === "viable" ? (
-          <p className="text-display text-foreground tabular-nums">{formatBRL(outcome.maxBid)}</p>
-        ) : outcome.kind === "not_viable" ? (
-          <p className="text-heading-2 text-foreground">Sem lance viável com estas premissas</p>
-        ) : (
-          <div className="grid gap-1">
-            <p className="text-heading-2 text-muted">Faltam dados para calcular</p>
-            <p className="text-caption text-muted">
-              Pendente: {outcome.missing.map((field) => FIELD_LABELS[field]).join(", ")}.
-            </p>
-          </div>
-        )}
-        <p className="text-caption text-muted">Maior lance que preserva a margem desejada.</p>
-      </section>
+      <MaxBidSection outcome={outcome} />
 
       {complete && outcome.kind === "viable" ? (
         <Composition
@@ -137,90 +114,20 @@ export function AnalysisSummary({
         </dl>
       ) : null}
 
-      <section aria-label="Simulação de lance" className="grid gap-3 border-t border-border-strong pt-5">
-        <CurrencyInput
-          label="Lance simulado"
-          helperText="Não altera o lance atual do lote."
-          value={bidText}
-          onChange={(event) => setBidText(event.target.value)}
-        />
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Atalhos de simulação">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={(bid ?? 0) === 0}
-            onClick={() => stepBid(-STEP_CENTS)}
-            aria-label="Diminuir R$ 500 no lance simulado"
-          >
-            − R$ 500
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => stepBid(STEP_CENTS)}
-            aria-label="Aumentar R$ 500 no lance simulado"
-          >
-            + R$ 500
-          </Button>
-          {quickScenarios.map((scenario) => (
-            <Button
-              key={scenario.label}
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setBidValue(scenario.value)}
-              className="border border-border text-caption"
-            >
-              {scenario.label}
-            </Button>
-          ))}
-        </div>
-        {breakEvenBid !== null ? (
-          <p className="text-caption text-muted tabular-nums">
-            Ponto de equilíbrio (margem R$ 0):{" "}
-            <strong className="font-medium text-foreground">{formatBRL(breakEvenBid)}</strong>
-          </p>
-        ) : null}
-        {simulation ? (
-          <dl className="grid gap-0.5 text-label font-normal" aria-live="polite">
-            <Row label="Comissão">
-              <Money value={simulation.commission} />
-            </Row>
-            <Row label="Custo total estimado">
-              <Money value={simulation.totalCost} />
-            </Row>
-            <Row label="Margem estimada" strong>
-              <MarginValue value={simulation.estimatedMargin} />
-            </Row>
-            {returnMetrics ? (
-              <Row label="ROI sobre custo total">
-                <span
-                  className={cn(
-                    "tabular-nums",
-                    returnMetrics.roiRatio > 0 && "text-success",
-                    returnMetrics.roiRatio < 0 && "text-error",
-                  )}
-                >
-                  {formatDecimal(returnMetrics.roiRatio * 100)}%
-                  {returnMetrics.monthlyRoiRatio !== null && expectedHoldDays !== null
-                    ? ` · ${formatDecimal(returnMetrics.monthlyRoiRatio * 100)}%/mês (${expectedHoldDays} d)`
-                    : ""}
-                </span>
-              </Row>
-            ) : null}
-          </dl>
-        ) : null}
-        {/* Com limite e lance, o texto colorido já diz a situação; sem eles, o rótulo da comparação. */}
-        {simulation && outcome.kind === "viable" ? (
-          <DifferenceText value={differenceToLimit(outcome.maxBid, simulation.bid)} />
-        ) : (
-          <Badge variant={LIMIT_COMPARISON_VARIANTS[comparison]} className="w-fit">
-            {LIMIT_COMPARISON_LABELS[comparison]}
-          </Badge>
-        )}
-      </section>
+      <BidSimulationSection
+        bid={bid}
+        bidText={bidText}
+        onBidTextChange={setBidText}
+        onStepBid={stepBid}
+        onSelectScenario={setBidValue}
+        quickScenarios={quickScenarios}
+        breakEvenBid={breakEvenBid}
+        simulation={simulation}
+        returnMetrics={returnMetrics}
+        comparison={comparison}
+        outcome={outcome}
+        expectedHoldDays={expectedHoldDays}
+      />
 
       {market === null ? null : (
         <CompetitionBlock
@@ -233,6 +140,160 @@ export function AnalysisSummary({
         />
       )}
     </Card>
+  );
+}
+
+function buildQuickScenarios(
+  currentBid: Cents | null,
+  activeBand: LotMarketReference["band"] | null,
+  breakEvenBid: Cents | null,
+): { label: string; value: Cents }[] {
+  const scenarios: { label: string; value: Cents }[] = [];
+  if (currentBid !== null && currentBid > 0) scenarios.push({ label: "Lance atual", value: currentBid });
+  if (activeBand) {
+    scenarios.push({ label: "Mediana", value: activeBand.median });
+    scenarios.push({ label: "P75", value: activeBand.high });
+  }
+  if (breakEvenBid !== null && breakEvenBid > 0) {
+    scenarios.push({ label: "Margem zero", value: breakEvenBid });
+  }
+  return scenarios;
+}
+
+function MaxBidSection({ outcome }: { outcome: MaxBidOutcome }) {
+  return (
+    <section aria-label="Lance máximo" className="grid gap-1.5">
+      <p className="text-caption text-muted">Lance máximo</p>
+      {outcome.kind === "viable" ? (
+        <p className="text-display text-foreground tabular-nums">{formatBRL(outcome.maxBid)}</p>
+      ) : outcome.kind === "not_viable" ? (
+        <p className="text-heading-2 text-foreground">Sem lance viável com estas premissas</p>
+      ) : (
+        <div className="grid gap-1">
+          <p className="text-heading-2 text-muted">Faltam dados para calcular</p>
+          <p className="text-caption text-muted">
+            Pendente: {outcome.missing.map((field) => FIELD_LABELS[field]).join(", ")}.
+          </p>
+        </div>
+      )}
+      <p className="text-caption text-muted">Maior lance que preserva a margem desejada.</p>
+    </section>
+  );
+}
+
+function BidSimulationSection({
+  bid,
+  bidText,
+  onBidTextChange,
+  onStepBid,
+  onSelectScenario,
+  quickScenarios,
+  breakEvenBid,
+  simulation,
+  returnMetrics,
+  comparison,
+  outcome,
+  expectedHoldDays,
+}: {
+  bid: Cents | null;
+  bidText: string;
+  onBidTextChange: (next: string) => void;
+  onStepBid: (delta: number) => void;
+  onSelectScenario: (value: Cents) => void;
+  quickScenarios: { label: string; value: Cents }[];
+  breakEvenBid: Cents | null;
+  simulation: ReturnType<typeof simulateBid> | null;
+  returnMetrics: ReturnType<typeof calculateReturnMetrics> | null;
+  comparison: ReturnType<typeof compareToLimit>;
+  outcome: MaxBidOutcome;
+  expectedHoldDays: number | null;
+}) {
+  const STEP_CENTS = 50_000;
+  return (
+    <section aria-label="Simulação de lance" className="grid gap-3 border-t border-border-strong pt-5">
+      <CurrencyInput
+        label="Lance simulado"
+        helperText="Não altera o lance atual do lote."
+        value={bidText}
+        onChange={(event) => onBidTextChange(event.target.value)}
+      />
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Atalhos de simulação">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={(bid ?? 0) === 0}
+          onClick={() => onStepBid(-STEP_CENTS)}
+          aria-label="Diminuir R$ 500 no lance simulado"
+        >
+          − R$ 500
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => onStepBid(STEP_CENTS)}
+          aria-label="Aumentar R$ 500 no lance simulado"
+        >
+          + R$ 500
+        </Button>
+        {quickScenarios.map((scenario) => (
+          <Button
+            key={scenario.label}
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => onSelectScenario(scenario.value)}
+            className="border border-border text-caption"
+          >
+            {scenario.label}
+          </Button>
+        ))}
+      </div>
+      {breakEvenBid !== null ? (
+        <p className="text-caption text-muted tabular-nums">
+          Ponto de equilíbrio (margem R$ 0):{" "}
+          <strong className="font-medium text-foreground">{formatBRL(breakEvenBid)}</strong>
+        </p>
+      ) : null}
+      {simulation ? (
+        <dl className="grid gap-0.5 text-label font-normal" aria-live="polite">
+          <Row label="Comissão">
+            <Money value={simulation.commission} />
+          </Row>
+          <Row label="Custo total estimado">
+            <Money value={simulation.totalCost} />
+          </Row>
+          <Row label="Margem estimada" strong>
+            <MarginValue value={simulation.estimatedMargin} />
+          </Row>
+          {returnMetrics ? (
+            <Row label="ROI sobre custo total">
+              <span
+                className={cn(
+                  "tabular-nums",
+                  returnMetrics.roiRatio > 0 && "text-success",
+                  returnMetrics.roiRatio < 0 && "text-error",
+                )}
+              >
+                {formatDecimal(returnMetrics.roiRatio * 100)}%
+                {returnMetrics.monthlyRoiRatio !== null && expectedHoldDays !== null
+                  ? ` · ${formatDecimal(returnMetrics.monthlyRoiRatio * 100)}%/mês (${expectedHoldDays} d)`
+                  : ""}
+              </span>
+            </Row>
+          ) : null}
+        </dl>
+      ) : null}
+      {/* Com limite e lance, o texto colorido já diz a situação; sem eles, o rótulo da comparação. */}
+      {simulation && outcome.kind === "viable" ? (
+        <DifferenceText value={differenceToLimit(outcome.maxBid, simulation.bid)} />
+      ) : (
+        <Badge variant={LIMIT_COMPARISON_VARIANTS[comparison]} className="w-fit">
+          {LIMIT_COMPARISON_LABELS[comparison]}
+        </Badge>
+      )}
+    </section>
   );
 }
 
