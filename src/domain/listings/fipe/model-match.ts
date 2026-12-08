@@ -95,6 +95,56 @@ export function chooseFipeModels(model: string | null, candidates: readonly Fipe
   return { kind: "family", codes: top.map((item) => item.code) };
 }
 
+function findLooseAnchor(labelBase: string, listing: readonly string[], sharesNumber: boolean): string | null {
+  const [listingBase] = listing;
+  if (listingBase === undefined) return null;
+  if (isNumber(listingBase) && listingBase === labelBase) return labelBase;
+  if (listing.includes(labelBase) && !isNumber(labelBase) && (labelBase.length > 1 || sharesNumber)) {
+    return labelBase;
+  }
+  return null;
+}
+
+function hasNumericLetterPair(label: readonly string[], listing: readonly string[]): boolean {
+  const [listingBase, listingSecond] = listing;
+  if (listingBase === undefined || listingSecond === undefined) return false;
+  if (!isNumber(listingBase) || !/^[A-Z]$/.test(listingSecond)) return false;
+  return label.some((token, index) => token === listingBase && label[index + 1] === listingSecond);
+}
+
+function matchesReverseLoose(
+  listing: readonly string[],
+  labelSet: ReadonlySet<string>,
+  sharesNumber: boolean,
+): boolean {
+  const [listingBase = ""] = listing;
+  if (isNumber(listingBase) || !labelSet.has(listingBase)) return false;
+  const sharesWord = listing.some(
+    (token) => token !== listingBase && token.length > 1 && !isNumber(token) && labelSet.has(token),
+  );
+  const distinctiveSubmodel = listingBase.length >= 5 && !GENERIC_MODEL_WORDS.has(listingBase);
+  return sharesNumber || (sharesWord && listingBase.length > 1) || distinctiveSubmodel;
+}
+
+function scoreLooseCandidate(candidate: FipeOption, listing: readonly string[]): Scored | null {
+  const [listingBase] = listing;
+  if (listingBase === undefined) return null;
+  const label = looseTokens(normalizeCandidateLabel(candidate.label).split(/[^A-Z0-9.]+/));
+  const [labelBase] = label;
+  if (labelBase === undefined) return null;
+
+  const labelSet = new Set(label);
+  const sharesNumber = listing.some((token) => isNumber(token) && labelSet.has(token));
+  const anchor = findLooseAnchor(labelBase, listing, sharesNumber);
+  const reverse = anchor === null && matchesReverseLoose(listing, labelSet, sharesNumber);
+  if (anchor === null && !reverse && !hasNumericLetterPair(label, listing)) return null;
+
+  // Usa `listing` completo na checagem de contradição: "320I PG51" já bateu "320" com "320iA" e "51" não contradiz.
+  if (contradicts(listing, labelSet)) return null;
+  const signals = listing.filter((token) => token !== (anchor ?? listingBase));
+  return { code: candidate.code, score: new Set(signals.filter((token) => labelSet.has(token))).size };
+}
+
 /**
  * Segunda leitura, só quando a primeira não achou candidata. Palavras separadas nas letras coladas ao número
  * ("207PASSION" → 207 PASSION, "CB250F" → CB 250 F) e o modelo em qualquer posição: o da FIPE entre as palavras do
@@ -105,46 +155,12 @@ export function chooseFipeModels(model: string | null, candidates: readonly Fipe
 function looseCandidates(model: string, candidates: readonly FipeOption[]): Scored[] {
   const words = normalizePlaceName(model).split(/\s+/);
   const listing = looseTokens(LEADING_NOISE.has(words[0] ?? "") ? words.slice(1) : words);
-  const [listingBase, listingSecond] = listing;
-  if (listingBase === undefined) return [];
+  if (listing[0] === undefined) return [];
+
   const scored: Scored[] = [];
   for (const candidate of candidates) {
-    const label = looseTokens(normalizeCandidateLabel(candidate.label).split(/[^A-Z0-9.]+/));
-    const [labelBase] = label;
-    if (labelBase === undefined) continue;
-    const labelSet = new Set(label);
-    const sharesNumber = listing.some((token) => isNumber(token) && labelSet.has(token));
-    // Ambos começam pelo mesmo número de modelo ("207" em "207PASSION" / "207HB", "320" em "320I" vs "320iA", "19").
-    const sameNumericBase = isNumber(listingBase) && listingBase === labelBase;
-    // Código número + letra juntos ("50Q" em "XY 50-Q PHOENIX").
-    const numericLetterPair =
-      isNumber(listingBase) &&
-      listingSecond !== undefined &&
-      /^[A-Z]$/.test(listingSecond) &&
-      label.some((token, index) => token === listingBase && label[index + 1] === listingSecond);
-    // Modelo de uma letra ("C 100", "F-250") só com um número em comum: senão o "F" de "13F" vira F-250.
-    const anchor = sameNumericBase
-      ? labelBase
-      : listing.includes(labelBase) && !isNumber(labelBase) && (labelBase.length > 1 || sharesNumber)
-        ? labelBase
-        : null;
-    // Ou outra palavra do anúncio além do modelo: "CLASSIC LIFE" em "Corsa Sed Classic Life 1.6".
-    const sharesWord = listing.some(
-      (token) => token !== listingBase && token.length > 1 && !isNumber(token) && labelSet.has(token),
-    );
-    // Nome próprio de submodelo ("OROCH", "FIELDER", "BLAZER", "PICASSO", "EVOQUE", "CROSSER") no rótulo da FIPE.
-    const distinctiveSubmodel =
-      !isNumber(listingBase) && listingBase.length >= 5 && !GENERIC_MODEL_WORDS.has(listingBase);
-    const reverse =
-      anchor === null &&
-      !isNumber(listingBase) &&
-      labelSet.has(listingBase) &&
-      (sharesNumber || (sharesWord && listingBase.length > 1) || distinctiveSubmodel);
-    if (anchor === null && !reverse && !numericLetterPair) continue;
-    const signals = listing.filter((token) => token !== (anchor ?? listingBase));
-    // Usa `listing` completo na checagem de contradição: "320I PG51" já bateu "320" com "320iA" e "51" não contradiz.
-    if (contradicts(listing, labelSet)) continue;
-    scored.push({ code: candidate.code, score: new Set(signals.filter((token) => labelSet.has(token))).size });
+    const entry = scoreLooseCandidate(candidate, listing);
+    if (entry) scored.push(entry);
   }
   return scored;
 }
