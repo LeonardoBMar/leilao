@@ -261,20 +261,11 @@ export default defineConfig([
   },
   {
     // Guardas de coesão por camada (D-105): impedem novo acúmulo de heurísticas e I/O em arquivos monolíticos.
-    files: ["src/domain/**/*.{ts,tsx}"],
+    files: ["src/domain/**/*.{ts,tsx}", "src/sources/**/*.{ts,tsx}"],
     ignores: ["**/*.test.{ts,tsx}"],
     rules: {
       "max-lines": ["error", { max: 350, skipBlankLines: true, skipComments: true }],
       complexity: ["error", 20],
-      "max-depth": ["error", 4],
-    },
-  },
-  {
-    files: ["src/sources/**/*.{ts,tsx}"],
-    ignores: ["**/*.test.{ts,tsx}"],
-    rules: {
-      "max-lines": ["error", { max: 350, skipBlankLines: true, skipComments: true }],
-      complexity: ["error", 35],
       "max-depth": ["error", 4],
     },
   },
