@@ -149,8 +149,29 @@ export async function findRelistHistories(
   const eligible = rows.map(toRelistRecord).filter(isRelistEligible);
   if (eligible.length === 0) return result;
 
-  const buckets = new Map<string, BucketGroup>();
+  const buckets = groupEligibleBuckets(eligible);
+  if (buckets.size === 0) return result;
 
+  const candidateRows = await db.listing.findMany({
+    where: { OR: buildRelistOrClauses(buckets) },
+    select: relistListingSelect,
+  });
+  const candidatesByBucket = indexCandidatesByBucket(candidateRows);
+
+  for (const target of eligible) {
+    if (target.vehicleKey === null || target.modelYear === null) continue;
+    const key = bucketKey(target.sourceId, target.vehicleKey, target.modelYear, target.damageLevel);
+    const candidates = candidatesByBucket.get(key);
+    if (!candidates || candidates.length === 0) continue;
+    const history = detectRelistHistory(target, candidates, now);
+    if (history) result.set(target.id, history);
+  }
+
+  return result;
+}
+
+function groupEligibleBuckets(eligible: readonly RelistRecord[]): Map<string, BucketGroup> {
+  const buckets = new Map<string, BucketGroup>();
   for (const record of eligible) {
     if (record.vehicleKey === null || record.modelYear === null || record.mileageKm === null) continue;
     const key = bucketKey(record.sourceId, record.vehicleKey, record.modelYear, record.damageLevel);
@@ -175,9 +196,10 @@ export async function findRelistHistories(
       });
     }
   }
+  return buckets;
+}
 
-  if (buckets.size === 0) return result;
-
+function buildRelistOrClauses(buckets: ReadonlyMap<string, BucketGroup>): Prisma.ListingWhereInput[] {
   const orClauses: Prisma.ListingWhereInput[] = [];
   for (const bucket of buckets.values()) {
     for (const range of mergeKmWindows(bucket.windows)) {
@@ -207,12 +229,10 @@ export async function findRelistHistories(
       });
     }
   }
+  return orClauses;
+}
 
-  const candidateRows = await db.listing.findMany({
-    where: { OR: orClauses },
-    select: relistListingSelect,
-  });
-
+function indexCandidatesByBucket(candidateRows: readonly RelistListingRow[]): Map<string, RelistRecord[]> {
   const candidatesByBucket = new Map<string, RelistRecord[]>();
   for (const row of candidateRows) {
     const record = toRelistRecord(row);
@@ -222,17 +242,7 @@ export async function findRelistHistories(
     if (list) list.push(record);
     else candidatesByBucket.set(key, [record]);
   }
-
-  for (const target of eligible) {
-    if (target.vehicleKey === null || target.modelYear === null) continue;
-    const key = bucketKey(target.sourceId, target.vehicleKey, target.modelYear, target.damageLevel);
-    const candidates = candidatesByBucket.get(key);
-    if (!candidates || candidates.length === 0) continue;
-    const history = detectRelistHistory(target, candidates, now);
-    if (history) result.set(target.id, history);
-  }
-
-  return result;
+  return candidatesByBucket;
 }
 
 /**
