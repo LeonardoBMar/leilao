@@ -57,31 +57,8 @@ export async function AnalysisView({
       ...lot.context.listingPhotoUrls,
     ]),
   );
-
   const previousVersion = versions.find((item) => item.version < analysis.version) ?? null;
-  const draftOutcome = analysis.status === "draft" ? calculateMaxBid(analysis.inputs) : null;
-  const currentSnapshot = {
-    id: analysis.id,
-    version: analysis.version,
-    status: analysis.status,
-    formulaVersion: analysis.outputs?.formulaVersion ?? null,
-    inputs: analysis.inputs,
-    fipeValue: analysis.references.fipeValue,
-    expectedHoldDays: analysis.references.expectedHoldDays,
-    maxBid:
-      analysis.status === "fixed"
-        ? (analysis.outputs?.maxBid ?? null)
-        : draftOutcome?.kind === "viable"
-          ? draftOutcome.maxBid
-          : null,
-    isViable:
-      analysis.status === "fixed"
-        ? (analysis.outputs?.isViable ?? null)
-        : draftOutcome === null || draftOutcome.kind === "incomplete"
-          ? null
-          : draftOutcome.kind === "viable",
-    notes: analysis.references.notes,
-  };
+  const currentSnapshot = buildCurrentSnapshot(analysis);
 
   return (
     <div className="grid gap-7">
@@ -110,29 +87,12 @@ export async function AnalysisView({
           </>
         }
         actions={
-          <>
-            <ButtonLink href={`/lotes/${lot.id}`} variant="secondary">
-              <ArrowLeft aria-hidden="true" />
-              Ver lote
-            </ButtonLink>
-            <ButtonLink href={`/lotes/${lot.id}/dossie`} variant="secondary">
-              <Printer aria-hidden="true" />
-              Dossiê / PDF
-            </ButtonLink>
-            {isFixed ? (
-              analysis.openDraftId ? (
-                <ButtonLink href={`/analise/${analysis.openDraftId}`}>
-                  <FilePen aria-hidden="true" />
-                  Continuar rascunho
-                </ButtonLink>
-              ) : (
-                <CreateAnalysisButton lotId={lot.id} sourceId={analysis.id} variant="secondary">
-                  <GitBranchPlus aria-hidden="true" />
-                  Criar nova versão
-                </CreateAnalysisButton>
-              )
-            ) : null}
-          </>
+          <AnalysisHeaderActions
+            lotId={lot.id}
+            analysisId={analysis.id}
+            isFixed={isFixed}
+            openDraftId={analysis.openDraftId}
+          />
         }
       />
 
@@ -140,23 +100,11 @@ export async function AnalysisView({
 
       <RelistHistoryBlock history={lot.context.relist} variant="detailed" headingAs="h2" />
 
-      {analysis.references.knownResultAtCreation ? (
-        <Alert variant="warning">
-          <AlertDescription>
-            Análise feita conhecendo o resultado do lote. Ela pode ser consultada, mas não entra no indicador de
-            decisões anteriores ao resultado.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {isFixed && analysis.outputs && analysis.outputs.formulaVersion !== FORMULA_VERSION ? (
-        <Alert variant="info">
-          <AlertDescription>
-            Esta versão foi calculada com a fórmula v{analysis.outputs.formulaVersion}. O limite preservado não é
-            recalculado; apenas a simulação usa a fórmula atual.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <AnalysisVersionAlerts
+        knownResultAtCreation={analysis.references.knownResultAtCreation}
+        isFixed={isFixed}
+        formulaVersion={analysis.outputs?.formulaVersion ?? null}
+      />
 
       {isFixed ? (
         <AnalysisReadonly analysis={analysis} {...fixedMarket(analysis, market)} />
@@ -182,6 +130,104 @@ export async function AnalysisView({
         <AnalysisHistory versions={versions} currentId={analysis.id} compareId={compared?.id} />
       </Section>
     </div>
+  );
+}
+
+function buildCurrentSnapshot(analysis: AnalysisDetail) {
+  const isFixed = analysis.status === "fixed";
+  const draftOutcome = analysis.status === "draft" ? calculateMaxBid(analysis.inputs) : null;
+  const maxBid = isFixed
+    ? (analysis.outputs?.maxBid ?? null)
+    : draftOutcome?.kind === "viable"
+      ? draftOutcome.maxBid
+      : null;
+  const isViable = isFixed
+    ? (analysis.outputs?.isViable ?? null)
+    : draftOutcome === null || draftOutcome.kind === "incomplete"
+      ? null
+      : draftOutcome.kind === "viable";
+
+  return {
+    id: analysis.id,
+    version: analysis.version,
+    status: analysis.status,
+    formulaVersion: analysis.outputs?.formulaVersion ?? null,
+    inputs: analysis.inputs,
+    fipeValue: analysis.references.fipeValue,
+    expectedHoldDays: analysis.references.expectedHoldDays,
+    maxBid,
+    isViable,
+    notes: analysis.references.notes,
+  };
+}
+
+function AnalysisHeaderActions({
+  lotId,
+  analysisId,
+  isFixed,
+  openDraftId,
+}: {
+  lotId: string;
+  analysisId: string;
+  isFixed: boolean;
+  openDraftId: string | null;
+}) {
+  return (
+    <>
+      <ButtonLink href={`/lotes/${lotId}`} variant="secondary">
+        <ArrowLeft aria-hidden="true" />
+        Ver lote
+      </ButtonLink>
+      <ButtonLink href={`/lotes/${lotId}/dossie`} variant="secondary">
+        <Printer aria-hidden="true" />
+        Dossiê / PDF
+      </ButtonLink>
+      {isFixed ? (
+        openDraftId ? (
+          <ButtonLink href={`/analise/${openDraftId}`}>
+            <FilePen aria-hidden="true" />
+            Continuar rascunho
+          </ButtonLink>
+        ) : (
+          <CreateAnalysisButton lotId={lotId} sourceId={analysisId} variant="secondary">
+            <GitBranchPlus aria-hidden="true" />
+            Criar nova versão
+          </CreateAnalysisButton>
+        )
+      ) : null}
+    </>
+  );
+}
+
+function AnalysisVersionAlerts({
+  knownResultAtCreation,
+  isFixed,
+  formulaVersion,
+}: {
+  knownResultAtCreation: boolean;
+  isFixed: boolean;
+  formulaVersion: number | null;
+}) {
+  return (
+    <>
+      {knownResultAtCreation ? (
+        <Alert variant="warning">
+          <AlertDescription>
+            Análise feita conhecendo o resultado do lote. Ela pode ser consultada, mas não entra no indicador de
+            decisões anteriores ao resultado.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {isFixed && formulaVersion !== null && formulaVersion !== FORMULA_VERSION ? (
+        <Alert variant="info">
+          <AlertDescription>
+            Esta versão foi calculada com a fórmula v{formulaVersion}. O limite preservado não é recalculado; apenas a
+            simulação usa a fórmula atual.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+    </>
   );
 }
 
