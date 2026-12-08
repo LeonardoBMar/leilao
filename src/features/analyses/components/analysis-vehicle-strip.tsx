@@ -81,29 +81,7 @@ export function AnalysisVehicleStrip({ title, currentBid, context, photoUrls }: 
               <p className="truncate text-label text-foreground-secondary">{context.vehicleVersion}</p>
             ) : null}
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {context.damageLevel ? (
-                <Badge variant={DAMAGE_VARIANTS[context.damageLevel]}>{DAMAGE_LABELS[context.damageLevel]}</Badge>
-              ) : null}
-              {context.conditionFlags.map((flag) => (
-                <Badge key={flag} variant="outline">
-                  {CONDITION_FLAG_LABELS[flag]}
-                </Badge>
-              ))}
-              {context.inspection ? (
-                <Badge variant={INSPECTION_VARIANTS[context.inspection]} title={context.inspectionNotes ?? undefined}>
-                  {INSPECTION_LABELS[context.inspection]}
-                </Badge>
-              ) : null}
-              {context.hasKey === true ? (
-                <Badge variant="default">
-                  <KeyRound aria-hidden="true" className="mr-1 size-3" />
-                  Com chave
-                </Badge>
-              ) : context.hasKey === false ? (
-                <Badge variant="warning">Sem chave</Badge>
-              ) : null}
-            </div>
+            <VehicleConditionBadges context={context} />
 
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted tabular-nums">
               {currentBid !== null ? (
@@ -157,60 +135,118 @@ export function AnalysisVehicleStrip({ title, currentBid, context, photoUrls }: 
         </div>
       </div>
 
-      <AnimatePresence initial={false}>
-        {galleryOpen && activeUrl ? (
-          <m.div
-            key="vehicle-gallery"
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0, transition: MOTION_ENTER_TRANSITION }}
-            exit={{ opacity: 0, y: -6, transition: MOTION_EXIT_TRANSITION }}
-            className="grid gap-3 border-t border-border pt-4"
-          >
-            <div className="relative aspect-16/10 max-h-96 w-full overflow-hidden rounded-lg bg-surface-subtle">
-              <Image
-                src={activeUrl}
-                alt={`Foto ${selectedIndex + 1} de ${photoUrls.length} — ${title}`}
-                fill
-                unoptimized
-                sizes="(min-width: 1024px) 60vw, 100vw"
-                className="object-contain"
-              />
-            </div>
-            {photoUrls.length > 1 ? (
-              <LayoutGroup id={thumbsGroupId}>
-                <ul className="flex gap-2 overflow-x-auto pb-1" aria-label="Miniaturas das fotos">
-                  {photoUrls.map((url, index) => {
-                    const isSelected = index === selectedIndex;
-                    return (
-                      <li key={`${url}-${index}`} className="shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedIndex(index)}
-                          aria-current={isSelected ? "true" : undefined}
-                          aria-label={`Ver foto ${index + 1} de ${photoUrls.length}`}
-                          className={`relative h-14 w-20 overflow-hidden rounded-md border bg-surface-subtle transition-opacity duration-120 outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                            isSelected ? "border-transparent" : "border-border opacity-75 hover:opacity-100"
-                          }`}
-                        >
-                          <Image src={url} alt="" fill unoptimized sizes="5rem" className="object-cover" />
-                          {isSelected ? (
-                            <m.span
-                              aria-hidden="true"
-                              layoutId="vehicle-thumb-active"
-                              transition={MOTION_SPRING}
-                              className="pointer-events-none absolute inset-0 rounded-md border-2 border-accent"
-                            />
-                          ) : null}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </LayoutGroup>
-            ) : null}
-          </m.div>
-        ) : null}
-      </AnimatePresence>
+      <VehiclePhotoGallery
+        open={galleryOpen}
+        title={title}
+        photoUrls={photoUrls}
+        activeUrl={activeUrl}
+        selectedIndex={selectedIndex}
+        thumbsGroupId={thumbsGroupId}
+        onSelectIndex={setSelectedIndex}
+      />
     </section>
+  );
+}
+
+function VehicleConditionBadges({ context }: { context: AnalysisVehicleContext }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {context.damageLevel ? (
+        <Badge variant={DAMAGE_VARIANTS[context.damageLevel]}>{DAMAGE_LABELS[context.damageLevel]}</Badge>
+      ) : null}
+      {context.conditionFlags.map((flag) => (
+        <Badge key={flag} variant="outline">
+          {CONDITION_FLAG_LABELS[flag]}
+        </Badge>
+      ))}
+      {context.inspection ? (
+        <Badge variant={INSPECTION_VARIANTS[context.inspection]} title={context.inspectionNotes ?? undefined}>
+          {INSPECTION_LABELS[context.inspection]}
+        </Badge>
+      ) : null}
+      {context.hasKey === true ? (
+        <Badge variant="default">
+          <KeyRound aria-hidden="true" className="mr-1 size-3" />
+          Com chave
+        </Badge>
+      ) : context.hasKey === false ? (
+        <Badge variant="warning">Sem chave</Badge>
+      ) : null}
+    </div>
+  );
+}
+
+function VehiclePhotoGallery({
+  open,
+  title,
+  photoUrls,
+  activeUrl,
+  selectedIndex,
+  thumbsGroupId,
+  onSelectIndex,
+}: {
+  open: boolean;
+  title: string;
+  photoUrls: string[];
+  activeUrl: string | null;
+  selectedIndex: number;
+  thumbsGroupId: string;
+  onSelectIndex: (index: number) => void;
+}) {
+  return (
+    <AnimatePresence initial={false}>
+      {open && activeUrl ? (
+        <m.div
+          key="vehicle-gallery"
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0, transition: MOTION_ENTER_TRANSITION }}
+          exit={{ opacity: 0, y: -6, transition: MOTION_EXIT_TRANSITION }}
+          className="grid gap-3 border-t border-border pt-4"
+        >
+          <div className="relative aspect-16/10 max-h-96 w-full overflow-hidden rounded-lg bg-surface-subtle">
+            <Image
+              src={activeUrl}
+              alt={`Foto ${selectedIndex + 1} de ${photoUrls.length} — ${title}`}
+              fill
+              unoptimized
+              sizes="(min-width: 1024px) 60vw, 100vw"
+              className="object-contain"
+            />
+          </div>
+          {photoUrls.length > 1 ? (
+            <LayoutGroup id={thumbsGroupId}>
+              <ul className="flex gap-2 overflow-x-auto pb-1" aria-label="Miniaturas das fotos">
+                {photoUrls.map((url, index) => {
+                  const isSelected = index === selectedIndex;
+                  return (
+                    <li key={`${url}-${index}`} className="shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onSelectIndex(index)}
+                        aria-current={isSelected ? "true" : undefined}
+                        aria-label={`Ver foto ${index + 1} de ${photoUrls.length}`}
+                        className={`relative h-14 w-20 overflow-hidden rounded-md border bg-surface-subtle transition-opacity duration-120 outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                          isSelected ? "border-transparent" : "border-border opacity-75 hover:opacity-100"
+                        }`}
+                      >
+                        <Image src={url} alt="" fill unoptimized sizes="5rem" className="object-cover" />
+                        {isSelected ? (
+                          <m.span
+                            aria-hidden="true"
+                            layoutId="vehicle-thumb-active"
+                            transition={MOTION_SPRING}
+                            className="pointer-events-none absolute inset-0 rounded-md border-2 border-accent"
+                          />
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </LayoutGroup>
+          ) : null}
+        </m.div>
+      ) : null}
+    </AnimatePresence>
   );
 }
