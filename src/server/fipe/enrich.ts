@@ -267,6 +267,14 @@ async function resolveMatch(
   return saveAutoMatch(identity, choice);
 }
 
+type TableSearchStats = {
+  firstBrand: { type: FipeVehicleType; brandCode: string } | null;
+  firstNonEmptyFailure: { type: FipeVehicleType; brandCode: string; reason: string } | null;
+  primaryHadCandidates: boolean;
+  anyHadCandidates: boolean;
+  allNoModel: boolean;
+};
+
 /**
  * A regra de D-47 sobre as listas do catálogo: tenta cada tipo compatível e cada marca casada (ex.: "Caoa Chery" e
  * "Caoa Chery/Chery"; "Pesados" tentando caminhões e depois carros/utilitários) até encontrar versão/família. Quando
@@ -280,32 +288,25 @@ export async function chooseForTable(
 ): Promise<FipeMatchChoice> {
   const types = fipeVehicleTypes(identity.category);
   const primaryType = types[0] ?? null;
-  let firstBrand: { type: FipeVehicleType; brandCode: string } | null = null;
-  let firstNonEmptyFailure: { type: FipeVehicleType; brandCode: string; reason: string } | null = null;
-  let primaryHadCandidates = false;
-  let anyHadCandidates = false;
-  let allNoModel = true;
+  const stats: TableSearchStats = {
+    firstBrand: null,
+    firstNonEmptyFailure: null,
+    primaryHadCandidates: false,
+    anyHadCandidates: false,
+    allNoModel: true,
+  };
 
   for (const type of types) {
     const brands = await catalog.brands(table, type);
     const { matchedBrands, model } = resolveFipeBrandAndModel(identity.brand, identity.model, brands);
     for (const brand of matchedBrands) {
-      if (firstBrand === null) firstBrand = { type, brandCode: brand.code };
-      if (model !== null) allNoModel = false;
+      if (stats.firstBrand === null) stats.firstBrand = { type, brandCode: brand.code };
+      if (model !== null) stats.allNoModel = false;
 
-      // Candidatas de todos os combustíveis possíveis: a FIPE lista a moto flex ora como gasolina, ora como flex,
-      // e híbridos como 6 (híbrido) ou 1/5.
-      const candidates: FipeMatchModel[] = [];
-      for (const fuel of fipeFuelCodes(type, identity.fuel)) {
-        for (const item of await catalog.modelsByYear(table, type, brand.code, identity.modelYear, fuel)) {
-          if (candidates.some((existing) => existing.code === item.code)) continue;
-          candidates.push({ code: item.code, fuel, label: item.label });
-        }
-      }
-
+      const candidates = await collectFuelCandidates(catalog, table, type, brand.code, identity);
       if (candidates.length === 0) continue;
-      anyHadCandidates = true;
-      if (type === primaryType) primaryHadCandidates = true;
+      stats.anyHadCandidates = true;
+      if (type === primaryType) stats.primaryHadCandidates = true;
 
       const choice = chooseFipeModels(model, candidates);
       if (choice.kind !== "none") {
@@ -313,12 +314,44 @@ export async function chooseForTable(
         const models = codes.flatMap((code) => candidates.filter((item) => item.code === code));
         return { kind: choice.kind, vehicleType: type, brandCode: brand.code, models };
       }
-      if (firstNonEmptyFailure === null) {
-        firstNonEmptyFailure = { type, brandCode: brand.code, reason: choice.reason };
+      if (stats.firstNonEmptyFailure === null) {
+        stats.firstNonEmptyFailure = { type, brandCode: brand.code, reason: choice.reason };
       }
     }
   }
 
+  return classifyTableMiss(identity, primaryType, stats);
+}
+
+/**
+ * Candidatas de todos os combustíveis possíveis: a FIPE lista a moto flex ora como gasolina, ora como flex,
+ * e híbridos como 6 (híbrido) ou 1/5.
+ */
+async function collectFuelCandidates(
+  catalog: FipeCatalog,
+  table: FipeTable,
+  type: FipeVehicleType,
+  brandCode: string,
+  identity: Pick<FipeVehicleIdentity, "modelYear" | "fuel">,
+): Promise<FipeMatchModel[]> {
+  const candidates: FipeMatchModel[] = [];
+  for (const fuel of fipeFuelCodes(type, identity.fuel)) {
+    const items = await catalog.modelsByYear(table, type, brandCode, identity.modelYear, fuel);
+    for (const item of items) {
+      if (!candidates.some((existing) => existing.code === item.code)) {
+        candidates.push({ code: item.code, fuel, label: item.label });
+      }
+    }
+  }
+  return candidates;
+}
+
+function classifyTableMiss(
+  identity: Pick<FipeVehicleIdentity, "brand" | "model">,
+  primaryType: FipeVehicleType | null,
+  stats: TableSearchStats,
+): FipeMatchChoice {
+  const { firstBrand, firstNonEmptyFailure, primaryHadCandidates, anyHadCandidates, allNoModel } = stats;
   if (firstBrand === null) {
     const reason = isOutOfFipeVehicle(identity.brand, identity.model) ? "out_of_fipe" : "no_brand";
     return { kind: "none", reason, vehicleType: null, brandCode: null };
