@@ -90,82 +90,80 @@ export function buildLotComparison(
 ): LotComparisonResult {
   const budget = options.budgetCents != null && options.budgetCents > 0 ? options.budgetCents : null;
   const items = new Map<string, LotCompareMetrics>();
-
-  const roomEntries: { id: string; score: number | null }[] = [];
-  const capitalEntries: { id: string; score: number | null }[] = [];
-  const monthlyRoiEntries: { id: string; score: number | null }[] = [];
-  const totalRoiEntries: { id: string; score: number | null }[] = [];
-  const diligenceEntries: { id: string; score: number | null }[] = [];
-  const closingEntries: { id: string; score: number | null }[] = [];
-
   let fitsBudgetCount = 0;
 
   for (const candidate of candidates) {
-    const maxBid = candidate.fixedLimit?.isViable ? candidate.fixedLimit.maxBid : null;
-    const room = roomToFixedLimit(candidate.fixedLimit, candidate.currentBid);
-    const limitComparison = compareToFixedLimit(candidate.fixedLimit, candidate.currentBid);
-    const fit = candidate.price === null ? null : limitFit(candidate.price, maxBid);
-    const returnMetrics =
-      candidate.totalAtMaxBid !== null && candidate.marginAtMaxBid !== null
-        ? calculateReturnMetrics(candidate.totalAtMaxBid, candidate.marginAtMaxBid, candidate.expectedHoldDays)
-        : null;
-    const diligenceSummary = summarizeDiligence(candidate.diligence);
-    const budgetGap =
-      budget !== null && candidate.totalAtMaxBid !== null ? cents(budget - candidate.totalAtMaxBid) : null;
-
-    if (budgetGap !== null && budgetGap >= 0) fitsBudgetCount += 1;
-
-    items.set(candidate.id, {
-      room,
-      limitComparison,
-      limitFit: fit,
-      returnMetrics,
-      diligenceSummary,
-      budgetGap,
-    });
-
-    roomEntries.push({ id: candidate.id, score: room !== null && room > 0 ? room : null });
-    capitalEntries.push({
-      id: candidate.id,
-      score:
-        candidate.fixedLimit?.isViable && candidate.totalAtMaxBid !== null && candidate.totalAtMaxBid > 0
-          ? candidate.totalAtMaxBid
-          : null,
-    });
-    monthlyRoiEntries.push({
-      id: candidate.id,
-      score:
-        returnMetrics?.monthlyRoiRatio != null && returnMetrics.monthlyRoiRatio > 0
-          ? returnMetrics.monthlyRoiRatio
-          : null,
-    });
-    totalRoiEntries.push({
-      id: candidate.id,
-      score: returnMetrics && returnMetrics.roiRatio > 0 ? returnMetrics.roiRatio : null,
-    });
-    diligenceEntries.push({
-      id: candidate.id,
-      score: -diligenceSummary.criticalPending.length * 100 + diligenceSummary.completed,
-    });
-    closingEntries.push({
-      id: candidate.id,
-      score:
-        candidate.endsAt !== null && candidate.endsAt.getTime() > options.now.getTime()
-          ? candidate.endsAt.getTime()
-          : null,
-    });
+    const metrics = computeCandidateMetrics(candidate, budget);
+    if (metrics.budgetGap !== null && metrics.budgetGap >= 0) fitsBudgetCount += 1;
+    items.set(candidate.id, metrics);
   }
 
   return {
     items,
-    highlights: {
-      bestRoomIds: pickLeaders(roomEntries, "max"),
-      lowestCapitalIds: pickLeaders(capitalEntries, "min"),
-      bestMonthlyRoiIds: pickLeaders(monthlyRoiEntries, "max"),
-      bestTotalRoiIds: pickLeaders(totalRoiEntries, "max"),
-      bestDiligenceIds: pickLeaders(diligenceEntries, "max"),
-      soonestClosingIds: pickLeaders(closingEntries, "min"),
-    },
+    highlights: buildHighlights(candidates, items, options.now.getTime()),
     fitsBudgetCount: budget === null ? null : fitsBudgetCount,
+  };
+}
+
+function computeCandidateMetrics(candidate: LotCompareCandidate, budget: Cents | null): LotCompareMetrics {
+  const maxBid = candidate.fixedLimit?.isViable ? candidate.fixedLimit.maxBid : null;
+  const room = roomToFixedLimit(candidate.fixedLimit, candidate.currentBid);
+  const limitComparison = compareToFixedLimit(candidate.fixedLimit, candidate.currentBid);
+  const fit = candidate.price === null ? null : limitFit(candidate.price, maxBid);
+  const returnMetrics =
+    candidate.totalAtMaxBid !== null && candidate.marginAtMaxBid !== null
+      ? calculateReturnMetrics(candidate.totalAtMaxBid, candidate.marginAtMaxBid, candidate.expectedHoldDays)
+      : null;
+  const diligenceSummary = summarizeDiligence(candidate.diligence);
+  const budgetGap =
+    budget !== null && candidate.totalAtMaxBid !== null ? cents(budget - candidate.totalAtMaxBid) : null;
+
+  return { room, limitComparison, limitFit: fit, returnMetrics, diligenceSummary, budgetGap };
+}
+
+function positiveOrNull(value: number | null | undefined): number | null {
+  return value != null && value > 0 ? value : null;
+}
+
+function buildHighlights(
+  candidates: readonly LotCompareCandidate[],
+  items: ReadonlyMap<string, LotCompareMetrics>,
+  nowMs: number,
+): ComparisonHighlights {
+  const score = (pick: (candidate: LotCompareCandidate, metrics: LotCompareMetrics) => number | null) =>
+    candidates.map((candidate) => {
+      const metrics = items.get(candidate.id);
+      return { id: candidate.id, score: metrics ? pick(candidate, metrics) : null };
+    });
+
+  return {
+    bestRoomIds: pickLeaders(
+      score((_, metrics) => positiveOrNull(metrics.room)),
+      "max",
+    ),
+    lowestCapitalIds: pickLeaders(
+      score((candidate) => (candidate.fixedLimit?.isViable ? positiveOrNull(candidate.totalAtMaxBid) : null)),
+      "min",
+    ),
+    bestMonthlyRoiIds: pickLeaders(
+      score((_, metrics) => positiveOrNull(metrics.returnMetrics?.monthlyRoiRatio)),
+      "max",
+    ),
+    bestTotalRoiIds: pickLeaders(
+      score((_, metrics) => positiveOrNull(metrics.returnMetrics?.roiRatio)),
+      "max",
+    ),
+    bestDiligenceIds: pickLeaders(
+      score(
+        (_, metrics) => -metrics.diligenceSummary.criticalPending.length * 100 + metrics.diligenceSummary.completed,
+      ),
+      "max",
+    ),
+    soonestClosingIds: pickLeaders(
+      score((candidate) =>
+        candidate.endsAt !== null && candidate.endsAt.getTime() > nowMs ? candidate.endsAt.getTime() : null,
+      ),
+      "min",
+    ),
   };
 }
