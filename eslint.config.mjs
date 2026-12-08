@@ -291,7 +291,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/app/**/*.tsx", "src/components/**/*.tsx"],
+    files: ["src/app/**/*.tsx", "src/components/**/*.tsx", "src/features/**/*.tsx"],
     ignores: ["**/*.test.tsx"],
     rules: {
       complexity: ["error", 25],
