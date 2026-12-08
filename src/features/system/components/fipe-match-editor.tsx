@@ -48,6 +48,22 @@ function editorUrl(
 
 const VEHICLE_TYPE_BY_KEY: Record<string, FipeVehicleType> = { "1": 1, "2": 2, "3": 3 };
 
+async function runFipeAction(
+  action: (prev: ActionState, formData: FormData) => Promise<ActionState>,
+  prev: ActionState,
+  formData: FormData,
+  onSuccess?: () => void,
+) {
+  const next = await action(prev, formData);
+  if (next.status === "success") {
+    onSuccess?.();
+    if (next.message) toast.success(next.message);
+  } else if (next.status === "error" && next.message) {
+    toast.error(next.message);
+  }
+  return next;
+}
+
 export function FipeMatchEditor({ editor, filters }: FipeMatchEditorProps) {
   const router = useRouter();
   const { match, tableMonth, selectedType, selectedBrand, brands, candidates } = editor;
@@ -56,30 +72,17 @@ export function FipeMatchEditor({ editor, filters }: FipeMatchEditorProps) {
   );
   const [candidateFilter, setCandidateFilter] = useState("");
   const [lastAction, setLastAction] = useState<"save" | "none" | "reset" | null>(null);
-  const [saveState, saveModelsAction, savingModels] = useActionState(async (prev: ActionState, formData: FormData) => {
+  const [saveState, saveModelsAction, savingModels] = useActionState((prev: ActionState, formData: FormData) => {
     setLastAction("save");
-    const next = await saveManualFipeMatchAction(prev, formData);
-    if (next.status === "success" && next.message) toast.success(next.message);
-    else if (next.status === "error" && next.message) toast.error(next.message);
-    return next;
+    return runFipeAction(saveManualFipeMatchAction, prev, formData);
   }, idleState);
-  const [noneState, markNoneAction, markingNone] = useActionState(async (prev: ActionState, formData: FormData) => {
+  const [noneState, markNoneAction, markingNone] = useActionState((prev: ActionState, formData: FormData) => {
     setLastAction("none");
-    const next = await saveManualFipeMatchAction(prev, formData);
-    if (next.status === "success") {
-      setSelectedCodes([]);
-      if (next.message) toast.success(next.message);
-    } else if (next.status === "error" && next.message) {
-      toast.error(next.message);
-    }
-    return next;
+    return runFipeAction(saveManualFipeMatchAction, prev, formData, () => setSelectedCodes([]));
   }, idleState);
-  const [resetState, resetAction, resetting] = useActionState(async (prev: ActionState, formData: FormData) => {
+  const [resetState, resetAction, resetting] = useActionState((prev: ActionState, formData: FormData) => {
     setLastAction("reset");
-    const next = await revertFipeMatchToAutoAction(prev, formData);
-    if (next.status === "success" && next.message) toast.success(next.message);
-    else if (next.status === "error" && next.message) toast.error(next.message);
-    return next;
+    return runFipeAction(revertFipeMatchToAutoAction, prev, formData);
   }, idleState);
 
   const query = candidateFilter.trim().toLowerCase();
@@ -99,8 +102,6 @@ export function FipeMatchEditor({ editor, filters }: FipeMatchEditorProps) {
     );
   }
 
-  const closeHref = editorUrl(filters, {});
-
   return (
     <Card className="grid gap-4 border-border-strong p-4 md:p-5" aria-label="Corrigir correlação FIPE">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -119,7 +120,7 @@ export function FipeMatchEditor({ editor, filters }: FipeMatchEditorProps) {
             {tableMonth ? ` · Tabela ${formatShortMonth(tableMonth)}` : ""}
           </p>
         </div>
-        <ButtonLink href={closeHref} variant="ghost" size="sm" aria-label="Fechar editor FIPE">
+        <ButtonLink href={editorUrl(filters, {})} variant="ghost" size="sm" aria-label="Fechar editor FIPE">
           <X aria-hidden="true" className="size-4" />
           Fechar
         </ButtonLink>
@@ -162,53 +163,16 @@ export function FipeMatchEditor({ editor, filters }: FipeMatchEditorProps) {
           </div>
 
           {selectedBrand ? (
-            <div className="grid gap-2.5">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div className="min-w-52 flex-1">
-                  <Input
-                    label={`Versões FIPE para ${match.modelYear} (${candidates.length})`}
-                    placeholder="Filtrar versões por nome ou código…"
-                    value={candidateFilter}
-                    onChange={(event) => setCandidateFilter(event.target.value)}
-                  />
-                </div>
-                <p className="text-caption text-muted tabular-nums">
-                  {validSelectedCodes.length === 0
-                    ? "Nenhuma selecionada"
-                    : validSelectedCodes.length === 1
-                      ? "1 selecionada (versão)"
-                      : `${validSelectedCodes.length} selecionadas (família)`}
-                </p>
-              </div>
-
-              {visibleCandidates.length === 0 ? (
-                <p className="rounded-md border border-border bg-background px-3 py-4 text-center text-caption text-muted">
-                  Nenhuma versão FIPE encontrada para esta marca, ano {match.modelYear} e combustível.
-                </p>
-              ) : (
-                <div className="max-h-60 overflow-y-auto rounded-md border border-border bg-background p-1.5">
-                  <ul className="grid gap-0.5">
-                    {visibleCandidates.map((candidate) => {
-                      const checked = selectedCodes.includes(candidate.code);
-                      return (
-                        <li key={candidate.code} className="rounded-sm px-1.5 hover:bg-primary-subtle/60">
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={() => toggleCode(candidate.code)}
-                            label={
-                              <span className="flex w-full min-w-0 items-center justify-between gap-3">
-                                <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-                                <span className="shrink-0 font-mono text-caption text-muted">{candidate.code}</span>
-                              </span>
-                            }
-                          />
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-            </div>
+            <FipeCandidateList
+              modelYear={match.modelYear}
+              candidatesCount={candidates.length}
+              visibleCandidates={visibleCandidates}
+              selectedCodes={selectedCodes}
+              validSelectedCount={validSelectedCodes.length}
+              candidateFilter={candidateFilter}
+              onFilterChange={setCandidateFilter}
+              onToggleCode={toggleCode}
+            />
           ) : (
             <p className="text-caption text-muted">
               Escolha a marca na FIPE acima para listar as versões disponíveis para o ano {match.modelYear}.
@@ -221,59 +185,165 @@ export function FipeMatchEditor({ editor, filters }: FipeMatchEditorProps) {
             </Alert>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <form action={saveModelsAction}>
-                <input type="hidden" name="matchId" value={match.id} />
-                <input type="hidden" name="mode" value="models" />
-                {selectedType ? <input type="hidden" name="vehicleType" value={String(selectedType)} /> : null}
-                {selectedBrand ? <input type="hidden" name="brandCode" value={selectedBrand} /> : null}
-                {validSelectedCodes.map((code) => (
-                  <input key={code} type="hidden" name="modelCodes" value={code} />
-                ))}
-                <Button
-                  type="submit"
-                  disabled={validSelectedCodes.length === 0 || !selectedBrand || markingNone || resetting}
-                  loading={savingModels}
-                  loadingLabel="Salvando…"
-                >
-                  Salvar correlação
-                </Button>
-              </form>
-
-              <form action={markNoneAction}>
-                <input type="hidden" name="matchId" value={match.id} />
-                <input type="hidden" name="mode" value="none" />
-                <Button
-                  type="submit"
-                  variant="secondary"
-                  disabled={savingModels || resetting}
-                  loading={markingNone}
-                  loadingLabel="Salvando…"
-                >
-                  Marcar sem FIPE
-                </Button>
-              </form>
-            </div>
-
-            {match.origin === "manual" ? (
-              <form action={resetAction}>
-                <input type="hidden" name="matchId" value={match.id} />
-                <Button
-                  type="submit"
-                  variant="ghost"
-                  disabled={savingModels || markingNone}
-                  loading={resetting}
-                  loadingLabel="Revertendo…"
-                >
-                  <RotateCcw aria-hidden="true" className="size-3.5" />
-                  Voltar para automático
-                </Button>
-              </form>
-            ) : null}
-          </div>
+          <FipeEditorFooter
+            match={match}
+            selectedType={selectedType}
+            selectedBrand={selectedBrand}
+            validSelectedCodes={validSelectedCodes}
+            savingModels={savingModels}
+            markingNone={markingNone}
+            resetting={resetting}
+            saveModelsAction={saveModelsAction}
+            markNoneAction={markNoneAction}
+            resetAction={resetAction}
+          />
         </>
       )}
     </Card>
+  );
+}
+
+function FipeCandidateList({
+  modelYear,
+  candidatesCount,
+  visibleCandidates,
+  selectedCodes,
+  validSelectedCount,
+  candidateFilter,
+  onFilterChange,
+  onToggleCode,
+}: {
+  modelYear: number;
+  candidatesCount: number;
+  visibleCandidates: SystemFipeMatchEditor["candidates"];
+  selectedCodes: string[];
+  validSelectedCount: number;
+  candidateFilter: string;
+  onFilterChange: (value: string) => void;
+  onToggleCode: (code: string) => void;
+}) {
+  return (
+    <div className="grid gap-2.5">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-52 flex-1">
+          <Input
+            label={`Versões FIPE para ${modelYear} (${candidatesCount})`}
+            placeholder="Filtrar versões por nome ou código…"
+            value={candidateFilter}
+            onChange={(event) => onFilterChange(event.target.value)}
+          />
+        </div>
+        <p className="text-caption text-muted tabular-nums">
+          {validSelectedCount === 0
+            ? "Nenhuma selecionada"
+            : validSelectedCount === 1
+              ? "1 selecionada (versão)"
+              : `${validSelectedCount} selecionadas (família)`}
+        </p>
+      </div>
+
+      {visibleCandidates.length === 0 ? (
+        <p className="rounded-md border border-border bg-background px-3 py-4 text-center text-caption text-muted">
+          Nenhuma versão FIPE encontrada para esta marca, ano {modelYear} e combustível.
+        </p>
+      ) : (
+        <div className="max-h-60 overflow-y-auto rounded-md border border-border bg-background p-1.5">
+          <ul className="grid gap-0.5">
+            {visibleCandidates.map((candidate) => (
+              <li key={candidate.code} className="rounded-sm px-1.5 hover:bg-primary-subtle/60">
+                <Checkbox
+                  checked={selectedCodes.includes(candidate.code)}
+                  onCheckedChange={() => onToggleCode(candidate.code)}
+                  label={
+                    <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                      <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
+                      <span className="shrink-0 font-mono text-caption text-muted">{candidate.code}</span>
+                    </span>
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FipeEditorFooter({
+  match,
+  selectedType,
+  selectedBrand,
+  validSelectedCodes,
+  savingModels,
+  markingNone,
+  resetting,
+  saveModelsAction,
+  markNoneAction,
+  resetAction,
+}: {
+  match: SystemFipeMatchEditor["match"];
+  selectedType: FipeVehicleType | null;
+  selectedBrand: string | null;
+  validSelectedCodes: string[];
+  savingModels: boolean;
+  markingNone: boolean;
+  resetting: boolean;
+  saveModelsAction: (payload: FormData) => void;
+  markNoneAction: (payload: FormData) => void;
+  resetAction: (payload: FormData) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <form action={saveModelsAction}>
+          <input type="hidden" name="matchId" value={match.id} />
+          <input type="hidden" name="mode" value="models" />
+          {selectedType ? <input type="hidden" name="vehicleType" value={String(selectedType)} /> : null}
+          {selectedBrand ? <input type="hidden" name="brandCode" value={selectedBrand} /> : null}
+          {validSelectedCodes.map((code) => (
+            <input key={code} type="hidden" name="modelCodes" value={code} />
+          ))}
+          <Button
+            type="submit"
+            disabled={validSelectedCodes.length === 0 || !selectedBrand || markingNone || resetting}
+            loading={savingModels}
+            loadingLabel="Salvando…"
+          >
+            Salvar correlação
+          </Button>
+        </form>
+
+        <form action={markNoneAction}>
+          <input type="hidden" name="matchId" value={match.id} />
+          <input type="hidden" name="mode" value="none" />
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={savingModels || resetting}
+            loading={markingNone}
+            loadingLabel="Salvando…"
+          >
+            Marcar sem FIPE
+          </Button>
+        </form>
+      </div>
+
+      {match.origin === "manual" ? (
+        <form action={resetAction}>
+          <input type="hidden" name="matchId" value={match.id} />
+          <Button
+            type="submit"
+            variant="ghost"
+            disabled={savingModels || markingNone}
+            loading={resetting}
+            loadingLabel="Revertendo…"
+          >
+            <RotateCcw aria-hidden="true" className="size-3.5" />
+            Voltar para automático
+          </Button>
+        </form>
+      ) : null}
+    </div>
   );
 }
