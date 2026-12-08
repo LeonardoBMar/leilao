@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cents } from "@/domain/money";
+import { bps, cents } from "@/domain/money";
 
 const { currentUserId } = vi.hoisted(() => ({ currentUserId: { value: "" } }));
 
@@ -69,12 +69,12 @@ describe.skipIf(process.env.DB_INT_TESTS !== "1")(
         sellingCost: cents(0),
         taxCost: cents(0),
         commissionMode: "percentage" as const,
-        commissionRateBps: 500,
-        riskReserveRateBps: 500,
-        desiredMarginRateBps: 1500,
+        commissionRate: bps(500),
+        riskReserveRate: bps(500),
+        desiredMarginRate: bps(1500),
         knownResultAtCreation: false,
         intent: "fix" as const,
-      };
+      } satisfies Parameters<typeof analysesMut.fixAnalysis>[1];
 
       const fixed = await analysesMut.fixAnalysis(draft.value.id, completeForm);
       expect(fixed).toEqual({ ok: true, value: null });
