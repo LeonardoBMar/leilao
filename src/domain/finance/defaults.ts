@@ -174,19 +174,35 @@ export function towCost(distanceKm: number, overrides?: UserDefaultOverrides | n
   return { cost: roundUp(towBase + towPerKm * roadKm, TOW_STEP), roadKm };
 }
 
+function resolveTransportAssumption(
+  input: Pick<DefaultsInput, "removalFee" | "distanceKm">,
+  overrides?: UserDefaultOverrides | null,
+): { cost: Cents; mode: DefaultAssumptions["basis"]["transport"]; roadKm: number | null } {
+  if (input.removalFee !== null) {
+    return { cost: input.removalFee, mode: "listing", roadKm: null };
+  }
+  if (input.distanceKm !== null) {
+    const tow = towCost(input.distanceKm, overrides);
+    return { cost: tow.cost, mode: "distance", roadKm: tow.roadKm };
+  }
+  return {
+    cost: overrides?.towUnknownDistance ?? DEFAULT_COSTS.towUnknownDistance,
+    mode: "unknown_distance",
+    roadKm: null,
+  };
+}
+
 export function defaultAssumptions(input: DefaultsInput, overrides?: UserDefaultOverrides | null): DefaultAssumptions {
   const buyerProfile = overrides?.buyerProfile ?? DEFAULT_BUYER_PROFILE;
   const vehicle = input.isMotorcycle ? DEFAULT_COSTS.motorcycle : DEFAULT_COSTS.car;
   const fromFipe = estimateFromFipe(input, overrides);
-  const tow = input.distanceKm === null ? null : towCost(input.distanceKm, overrides);
-  const transportCost =
-    input.removalFee ?? tow?.cost ?? overrides?.towUnknownDistance ?? DEFAULT_COSTS.towUnknownDistance;
+  const transport = resolveTransportAssumption(input, overrides);
 
   return {
     marketValue: fromFipe.marketValue,
     repairCost: fromFipe.repairCost,
     documentationCost: input.dispatcherFee ?? overrides?.documentationCost ?? DEFAULT_COSTS.documentation,
-    transportCost,
+    transportCost: transport.cost,
     tiresCost: vehicle.tires,
     serviceCost: vehicle.service,
     otherFees: input.otherFees ?? DEFAULT_COSTS.otherFees,
@@ -202,8 +218,8 @@ export function defaultAssumptions(input: DefaultsInput, overrides?: UserDefault
       saleDiscount: fromFipe.saleDiscount,
       repairRate: fromFipe.repairRate,
       documentation: input.dispatcherFee === null ? "default" : "listing",
-      transport: input.removalFee !== null ? "listing" : tow === null ? "unknown_distance" : "distance",
-      roadKm: input.removalFee === null ? (tow?.roadKm ?? null) : null,
+      transport: transport.mode,
+      roadKm: transport.roadKm,
       otherFees: input.otherFees === null ? "default" : "listing",
       commission: input.commissionRate === null ? "default" : "listing",
     },
