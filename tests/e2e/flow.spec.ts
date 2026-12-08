@@ -23,6 +23,7 @@ test.skip(!process.env.E2E_EMAIL, "Sem usuário de testes (E2E_EMAIL/E2E_PASSWOR
 
 const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
 const auctionName = `E2E ${stamp}`;
+const auctionStartsAt = new Date(Date.now() + 5 * 365 * 86_400_000).toISOString().slice(0, 16);
 let auctionId = "";
 let lotId = "";
 
@@ -31,7 +32,7 @@ test("cadastra um leilão", async ({ page }) => {
   await fillFields(page, {
     "Nome do leilão": auctionName,
     Organizador: "Leiloeiro E2E",
-    "Data e hora": "2030-10-02T10:00",
+    "Data e hora": auctionStartsAt,
   });
   await choose(page, "Origem", "Detran");
   await page.getByRole("button", { name: "Cadastrar leilão" }).click();
@@ -83,13 +84,13 @@ test("análise: exemplos do SPEC, pendências e fixação (CA-03, CA-04, CA-05, 
   const simulation = section(page, "Simulação de lance");
   await expect(simulation).toContainText(brl("41.800,00"));
   await expect(simulation).toContainText(brl("8.200,00"));
-  await expect(simulation).toContainText("Abaixo do seu limite");
+  await expect(simulation).toContainText(/R\$\s*2\.200,00 de folga/);
 
   // CA-05: no limite e acima, sem divergência de centavos.
-  await simulation.getByLabel("Lance simulado").fill("33.200,00");
-  await expect(simulation).toContainText("No seu limite");
-  await simulation.getByLabel("Lance simulado").fill("33.200,01");
-  await expect(simulation).toContainText("Acima do seu limite");
+  await simulation.getByLabel("Lance simulado", { exact: true }).fill("33.200,00");
+  await expect(simulation).toContainText("No limite");
+  await simulation.getByLabel("Lance simulado", { exact: true }).fill("33.200,01");
+  await expect(simulation).toContainText(/R\$\s*0,01 acima do limite/);
 
   // CA-04: 5% sobre o lance → R$ 33.523,81.
   await page.getByRole("radio", { name: "Percentual sobre o lance" }).click();
@@ -121,7 +122,7 @@ test("revisar premissas cria nova versão e preserva a fixada (CA-08)", async ({
   await expect(page.getByRole("heading", { name: "Análise financeira v2" })).toBeVisible();
   // Premissas copiadas da v1.
   await expect(field(page, "Valor de venda esperado")).toHaveValue("50000,00");
-  await expect(page.getByRole("link", { name: "v1" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "v1", exact: true })).toBeVisible();
 
   // Descarta o rascunho: a v1 continua intacta.
   await page.getByRole("button", { name: "Descartar rascunho" }).click();
@@ -139,7 +140,7 @@ test("resultado acima do limite e correção preservando a revisão anterior (CA
   await dialog.getByRole("button", { name: "Registrar", exact: true }).click();
 
   await expectToast(page, "Resultado registrado.");
-  await expect(page.getByText(/Preço final R$s2.300,00 acima do seu limite./)).toBeVisible();
+  await expect(page.getByText(/Preço final R\$\s2\.300,00 acima do seu limite\./)).toBeVisible();
   await expect(page.getByText("Análise anterior ao resultado")).toBeVisible();
 
   await page.getByRole("button", { name: "Corrigir resultado" }).click();
@@ -148,7 +149,7 @@ test("resultado acima do limite e correção preservando a revisão anterior (CA
   await dialog.getByRole("button", { name: "Salvar correção" }).click();
 
   await expectToast(page, "Resultado corrigido.");
-  await expect(page.getByText(/Preço final R$s200,00 abaixo do seu limite./)).toBeVisible();
+  await expect(page.getByText(/Preço final R\$\s200,00 abaixo do seu limite\./)).toBeVisible();
   await expect(page.getByText("Dentro do limite")).toBeVisible();
   await expect(page.getByText("Histórico de correções (1)")).toBeVisible();
 });
@@ -228,7 +229,7 @@ test("duas correções simultâneas do resultado: só uma revisão nova (CA-19)"
 
 test("fotos: recusa conteúdo que não é imagem e aceita imagem válida (CA-18)", async ({ page }) => {
   await page.goto(`/lotes/${lotId}`);
-  const input = page.locator('input[type="file"]');
+  const input = page.getByRole("complementary", { name: "Veículo e fotos" }).locator('input[type="file"]');
 
   await input.setInputFiles({ name: "falsa.jpg", mimeType: "image/jpeg", buffer: FAKE_JPEG });
   await expectToast(page, /não é uma imagem JPEG, PNG ou WebP válida/);
@@ -267,7 +268,7 @@ test("arquiva o leilão de teste (sai das visões ativas)", async ({ page }) => 
   await page.getByRole("button", { name: "Arquivar" }).click();
   await expectToast(page, "Leilão arquivado.");
 
-  // Data em 2030: seria o primeiro leilão de "Por leilão"; arquivado, só aparece em "Somente arquivados".
+  // Data 5 anos à frente (crescente a cada execução): fica no topo de "Por leilão"; arquivado, só aparece em "Somente arquivados".
   await page.goto("/minhas-analises?vista=leilao");
   await expect(page.getByRole("link", { name: auctionName })).toHaveCount(0);
   await page.goto("/minhas-analises?vista=leilao&arquivados=1");
@@ -276,7 +277,8 @@ test("arquiva o leilão de teste (sai das visões ativas)", async ({ page }) => 
 
 test("sair e entrar de novo: dados e vínculos continuam lá (CA-01)", async ({ page, browser, baseURL }) => {
   await page.goto("/dashboard");
-  await page.getByRole("button", { name: "Sair" }).click();
+  await page.getByRole("button", { name: /abrir menu da conta/ }).click();
+  await page.getByRole("menuitem", { name: "Sair" }).click();
   await expect(page).toHaveURL(/\/login/);
 
   await page.goto(`/lotes/${lotId}`);
@@ -286,7 +288,7 @@ test("sair e entrar de novo: dados e vínculos continuam lá (CA-01)", async ({ 
   const otherDevice = await browser.newContext({ storageState: AUTH_STATE, baseURL });
   const otherPage = await otherDevice.newPage();
   await otherPage.goto("/dashboard");
-  await expect(otherPage.getByRole("heading", { name: "Visão geral" })).toBeVisible();
+  await expect(otherPage.getByRole("heading", { name: "Início", level: 1 })).toBeVisible();
   await otherDevice.close();
 
   await signIn(page, process.env.E2E_EMAIL ?? "", process.env.E2E_PASSWORD ?? "");
