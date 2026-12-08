@@ -44,13 +44,13 @@ test("tirar uma venda da conta grava na URL e dá para voltar", async ({ page })
   test.skip(!(await pickTopModel(page)), "Nenhum modelo com venda.");
   const list = region(page, /^Vendas do recorte/);
   await list
-    .getByRole("link", { name: /^Tirar da conta/ })
+    .getByRole("button", { name: /^Tirar da conta/ })
     .first()
     .click();
   await expect(page).toHaveURL(/[?&]fora=[0-9a-f-]{36}/);
   await expect(list.getByText("Fora da conta", { exact: true })).toBeVisible();
 
-  await list.getByRole("link", { name: /^Voltar para a conta/ }).click();
+  await list.getByRole("button", { name: /^Voltar para a conta/ }).click();
   await expect(page).not.toHaveURL(/fora=/);
   await expect(list.getByText("Fora da conta", { exact: true })).toHaveCount(0);
 });
@@ -70,8 +70,11 @@ test("lotes abertos do recorte oferecem analisar e abrir o anúncio", async ({ p
   await page.goto("/mercado");
   test.skip(!(await pickTopModel(page)), "Nenhum modelo com venda.");
   const open = region(page, /^Lotes abertos do recorte/);
-  test.skip((await open.count()) === 0, "Nenhum lote aberto do modelo.");
-  await expect(open.getByRole("link", { name: /^Anúncio/ }).first()).toBeVisible();
+  test.skip(
+    (await open.count()) === 0 || (await open.getByText("Nenhum lote aberto neste recorte").count()) > 0,
+    "Nenhum lote aberto do modelo.",
+  );
+  await expect(open.getByRole("link", { name: /^Abrir anúncio:/ }).first()).toBeVisible();
   await expect(
     open
       .getByRole("button", { name: "Adicionar à análise" })
