@@ -37,12 +37,11 @@ test("todos os veículos: lotes (ou o estado vazio) e estimativas", async ({ pag
       .getByRole("region", { name: "Lotes coletados" })
       .or(page.getByText(/Nenhum lote (aberto|encerrado) encontrado/)),
   ).toBeVisible();
-  // Etapa 5: lote aberto mostra as estimativas do sistema (valor ou "sem base suficiente"), com o número de casos.
+  // Etapa 5 / Quick-View (3c7f256): lote aberto mostra o bloco "Estimativa" e o limite (ou estado sem base/viável).
   const firstCard = page.getByRole("article").first();
   if ((await firstCard.count()) > 0) {
-    const estimates = firstCard.getByRole("region", { name: "Estimativas do sistema" });
-    await expect(estimates.getByText("Provável")).toBeVisible();
-    await expect(estimates.getByText("Limite estimado")).toBeVisible();
+    await expect(firstCard.getByText("Estimativa", { exact: true })).toBeVisible();
+    await expect(firstCard.getByText(/^(Limite |Sem limite$|Sem lance viável$)/)).toBeVisible();
   }
 });
 
