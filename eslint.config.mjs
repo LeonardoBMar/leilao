@@ -260,13 +260,11 @@ export default defineConfig([
     },
   },
   {
-    // Guardas de coesão por camada (D-105): impedem novo acúmulo de heurísticas e I/O em arquivos monolíticos.
+    // Guardas de coesão por camada (D-105, D-106): impedem novo acúmulo de heurísticas e I/O em arquivos monolíticos.
     files: ["src/domain/**/*.{ts,tsx}", "src/sources/**/*.{ts,tsx}"],
     ignores: ["**/*.test.{ts,tsx}"],
     rules: {
       "max-lines": ["error", { max: 350, skipBlankLines: true, skipComments: true }],
-      complexity: ["error", 20],
-      "max-depth": ["error", 4],
     },
   },
   {
@@ -275,15 +273,16 @@ export default defineConfig([
       "src/features/**/*.{ts,tsx}",
       "src/server/**/*.{ts,tsx}",
       "src/app/**/*.{ts,tsx}",
+      "src/lib/**/*.{ts,tsx}",
+      "src/*.{ts,tsx}",
     ],
     ignores: ["**/*.test.{ts,tsx}"],
     rules: {
       "max-lines": ["error", { max: 400, skipBlankLines: true, skipComments: true }],
-      "max-depth": ["error", 4],
     },
   },
   {
-    files: ["src/app/**/*.ts", "src/lib/**/*.ts", "src/server/**/*.ts", "src/features/**/*.ts"],
+    files: ["src/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
       complexity: ["error", 20],
@@ -291,10 +290,11 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/app/**/*.tsx", "src/components/**/*.tsx", "src/features/**/*.tsx"],
+    files: ["src/**/*.tsx"],
     ignores: ["**/*.test.tsx"],
     rules: {
       complexity: ["error", 25],
+      "max-depth": ["error", 4],
     },
   },
   globalIgnores([
