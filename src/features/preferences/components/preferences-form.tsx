@@ -23,8 +23,8 @@ import {
 } from "@/components/ui";
 import { DEFAULT_BUYER_PROFILE, DEFAULT_COSTS, SALE_DISCOUNT_BPS } from "@/domain/finance/defaults";
 import { DEFAULT_REGION } from "@/domain/listings/region";
-import type { Bps } from "@/domain/money";
-import { fieldError, fieldValue, idleState } from "@/lib/action-state";
+import type { Bps, Cents } from "@/domain/money";
+import { type ActionState, fieldError, fieldValue, idleState } from "@/lib/action-state";
 import { formatBps, formatBRL, formatMoneyInput } from "@/lib/format";
 
 import { resetUserPreferencesAction, saveUserPreferencesAction } from "../actions";
@@ -34,6 +34,43 @@ import { MunicipalityPicker } from "./municipality-picker";
 function formatPercentInput(value: Bps | null): string {
   if (value === null) return "";
   return (value / 100).toString().replace(".", ",");
+}
+
+const TOW_FIELDS = [
+  { name: "towBase", label: "Guincho — saída fixa", costKey: "towBase", prefix: "" },
+  {
+    name: "towPerKm",
+    label: "Guincho — valor por km",
+    costKey: "towPerKm",
+    prefix: "Por km de estrada (linha reta × 1,3). ",
+  },
+  {
+    name: "towUnknownDistance",
+    label: "Guincho — sem local definido",
+    costKey: "towUnknownDistance",
+    prefix: "Quando o pátio não tem cidade. ",
+  },
+] as const;
+
+const SALE_DISCOUNT_FIELDS = [
+  { name: "saleDiscountNoneBps", label: "Sem monta", key: "none" },
+  { name: "saleDiscountSmallBps", label: "Pequena monta", key: "small" },
+  { name: "saleDiscountMediumBps", label: "Média monta", key: "medium" },
+  { name: "saleDiscountLargeBps", label: "Grande monta", key: "large" },
+] as const;
+
+function resolveActiveAlert(
+  lastAction: "save" | "reset" | null,
+  saveState: ActionState,
+  resetState: ActionState,
+): ActionState | null {
+  if (lastAction === "reset") return resetState.status !== "idle" ? resetState : null;
+  if (lastAction === "save") return saveState.status !== "idle" ? saveState : null;
+  return null;
+}
+
+function currencyDefault(state: ActionState, field: string, value: Cents | null): string {
+  return fieldValue(state, field) ?? (value !== null ? formatMoneyInput(value) : "");
 }
 
 type PreferencesFormProps = {
@@ -59,16 +96,7 @@ export function PreferencesForm({ preferences }: PreferencesFormProps) {
   }, [lastAction, saveState]);
 
   const { raw } = preferences;
-  const activeAlert =
-    lastAction === "reset"
-      ? resetState.status !== "idle"
-        ? resetState
-        : null
-      : lastAction === "save"
-        ? saveState.status !== "idle"
-          ? saveState
-          : null
-        : null;
+  const activeAlert = resolveActiveAlert(lastAction, saveState, resetState);
   const fieldErrorCount =
     activeAlert?.status === "error" && activeAlert.fieldErrors ? Object.keys(activeAlert.fieldErrors).length : 0;
   const formResetKey = raw.updatedAt?.toISOString() ?? "default";
@@ -211,10 +239,7 @@ export function PreferencesForm({ preferences }: PreferencesFormProps) {
                   name="documentationCost"
                   label="Documentação padrão"
                   placeholder={formatMoneyInput(DEFAULT_COSTS.documentation)}
-                  defaultValue={
-                    fieldValue(saveState, "documentationCost") ??
-                    (raw.documentationCost !== null ? formatMoneyInput(raw.documentationCost) : "")
-                  }
+                  defaultValue={currencyDefault(saveState, "documentationCost", raw.documentationCost)}
                   error={fieldError(saveState, "documentationCost")}
                   helperText={`Padrão: ${formatBRL(DEFAULT_COSTS.documentation)}.`}
                 />
@@ -229,37 +254,17 @@ export function PreferencesForm({ preferences }: PreferencesFormProps) {
                 </p>
               </div>
               <div className="grid gap-4 md:grid-cols-3">
-                <CurrencyInput
-                  name="towBase"
-                  label="Guincho — saída fixa"
-                  placeholder={formatMoneyInput(DEFAULT_COSTS.towBase)}
-                  defaultValue={
-                    fieldValue(saveState, "towBase") ?? (raw.towBase !== null ? formatMoneyInput(raw.towBase) : "")
-                  }
-                  error={fieldError(saveState, "towBase")}
-                  helperText={`Padrão: ${formatBRL(DEFAULT_COSTS.towBase)}.`}
-                />
-                <CurrencyInput
-                  name="towPerKm"
-                  label="Guincho — valor por km"
-                  placeholder={formatMoneyInput(DEFAULT_COSTS.towPerKm)}
-                  defaultValue={
-                    fieldValue(saveState, "towPerKm") ?? (raw.towPerKm !== null ? formatMoneyInput(raw.towPerKm) : "")
-                  }
-                  error={fieldError(saveState, "towPerKm")}
-                  helperText={`Por km de estrada (linha reta × 1,3). Padrão: ${formatBRL(DEFAULT_COSTS.towPerKm)}.`}
-                />
-                <CurrencyInput
-                  name="towUnknownDistance"
-                  label="Guincho — sem local definido"
-                  placeholder={formatMoneyInput(DEFAULT_COSTS.towUnknownDistance)}
-                  defaultValue={
-                    fieldValue(saveState, "towUnknownDistance") ??
-                    (raw.towUnknownDistance !== null ? formatMoneyInput(raw.towUnknownDistance) : "")
-                  }
-                  error={fieldError(saveState, "towUnknownDistance")}
-                  helperText={`Quando o pátio não tem cidade. Padrão: ${formatBRL(DEFAULT_COSTS.towUnknownDistance)}.`}
-                />
+                {TOW_FIELDS.map((field) => (
+                  <CurrencyInput
+                    key={field.name}
+                    name={field.name}
+                    label={field.label}
+                    placeholder={formatMoneyInput(DEFAULT_COSTS[field.costKey])}
+                    defaultValue={currencyDefault(saveState, field.name, raw[field.costKey])}
+                    error={fieldError(saveState, field.name)}
+                    helperText={`${field.prefix}Padrão: ${formatBRL(DEFAULT_COSTS[field.costKey])}.`}
+                  />
+                ))}
               </div>
             </div>
 
@@ -271,58 +276,20 @@ export function PreferencesForm({ preferences }: PreferencesFormProps) {
                 </p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <Input
-                  name="saleDiscountNoneBps"
-                  label="Sem monta"
-                  suffix="%"
-                  inputMode="decimal"
-                  className="tabular-nums"
-                  placeholder={formatPercentInput(SALE_DISCOUNT_BPS.none)}
-                  defaultValue={
-                    fieldValue(saveState, "saleDiscountNoneBps") ?? formatPercentInput(raw.saleDiscountNoneBps)
-                  }
-                  error={fieldError(saveState, "saleDiscountNoneBps")}
-                  helperText={`Padrão: ${formatBps(SALE_DISCOUNT_BPS.none)}.`}
-                />
-                <Input
-                  name="saleDiscountSmallBps"
-                  label="Pequena monta"
-                  suffix="%"
-                  inputMode="decimal"
-                  className="tabular-nums"
-                  placeholder={formatPercentInput(SALE_DISCOUNT_BPS.small)}
-                  defaultValue={
-                    fieldValue(saveState, "saleDiscountSmallBps") ?? formatPercentInput(raw.saleDiscountSmallBps)
-                  }
-                  error={fieldError(saveState, "saleDiscountSmallBps")}
-                  helperText={`Padrão: ${formatBps(SALE_DISCOUNT_BPS.small)}.`}
-                />
-                <Input
-                  name="saleDiscountMediumBps"
-                  label="Média monta"
-                  suffix="%"
-                  inputMode="decimal"
-                  className="tabular-nums"
-                  placeholder={formatPercentInput(SALE_DISCOUNT_BPS.medium)}
-                  defaultValue={
-                    fieldValue(saveState, "saleDiscountMediumBps") ?? formatPercentInput(raw.saleDiscountMediumBps)
-                  }
-                  error={fieldError(saveState, "saleDiscountMediumBps")}
-                  helperText={`Padrão: ${formatBps(SALE_DISCOUNT_BPS.medium)}.`}
-                />
-                <Input
-                  name="saleDiscountLargeBps"
-                  label="Grande monta"
-                  suffix="%"
-                  inputMode="decimal"
-                  className="tabular-nums"
-                  placeholder={formatPercentInput(SALE_DISCOUNT_BPS.large)}
-                  defaultValue={
-                    fieldValue(saveState, "saleDiscountLargeBps") ?? formatPercentInput(raw.saleDiscountLargeBps)
-                  }
-                  error={fieldError(saveState, "saleDiscountLargeBps")}
-                  helperText={`Padrão: ${formatBps(SALE_DISCOUNT_BPS.large)}.`}
-                />
+                {SALE_DISCOUNT_FIELDS.map((field) => (
+                  <Input
+                    key={field.name}
+                    name={field.name}
+                    label={field.label}
+                    suffix="%"
+                    inputMode="decimal"
+                    className="tabular-nums"
+                    placeholder={formatPercentInput(SALE_DISCOUNT_BPS[field.key])}
+                    defaultValue={fieldValue(saveState, field.name) ?? formatPercentInput(raw[field.name])}
+                    error={fieldError(saveState, field.name)}
+                    helperText={`Padrão: ${formatBps(SALE_DISCOUNT_BPS[field.key])}.`}
+                  />
+                ))}
               </div>
             </div>
           </div>
@@ -349,33 +316,57 @@ export function PreferencesForm({ preferences }: PreferencesFormProps) {
         </div>
       </form>
 
-      <Dialog open={confirmResetOpen} onOpenChange={setConfirmResetOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Restaurar padrões do sistema?</DialogTitle>
-            <DialogDescription>
-              Sua região base voltará para {DEFAULT_REGION.label} ({DEFAULT_REGION.radiusKm} km) e todas as premissas
-              personalizadas serão removidas. Análises já fixadas não serão alteradas.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => setConfirmResetOpen(false)}>
-              Cancelar
-            </Button>
-            <form action={resetAction} onSubmit={() => setLastAction("reset")} className="w-full sm:w-auto">
-              <Button
-                type="submit"
-                variant="destructive"
-                loading={resetPending}
-                loadingLabel="Restaurando…"
-                className="w-full sm:w-auto"
-              >
-                Restaurar padrões
-              </Button>
-            </form>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ResetPreferencesDialog
+        open={confirmResetOpen}
+        onOpenChange={setConfirmResetOpen}
+        resetAction={resetAction}
+        resetPending={resetPending}
+        onSubmit={() => setLastAction("reset")}
+      />
     </div>
+  );
+}
+
+function ResetPreferencesDialog({
+  open,
+  onOpenChange,
+  resetAction,
+  resetPending,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  resetAction: (payload: FormData) => void;
+  resetPending: boolean;
+  onSubmit: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Restaurar padrões do sistema?</DialogTitle>
+          <DialogDescription>
+            Sua região base voltará para {DEFAULT_REGION.label} ({DEFAULT_REGION.radiusKm} km) e todas as premissas
+            personalizadas serão removidas. Análises já fixadas não serão alteradas.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+          <form action={resetAction} onSubmit={onSubmit} className="w-full sm:w-auto">
+            <Button
+              type="submit"
+              variant="destructive"
+              loading={resetPending}
+              loadingLabel="Restaurando…"
+              className="w-full sm:w-auto"
+            >
+              Restaurar padrões
+            </Button>
+          </form>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
