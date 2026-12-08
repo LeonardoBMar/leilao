@@ -7,6 +7,8 @@ import { LISTING_IMAGE_ORIGINS } from "../image-origins";
 const MIN_VEHICLE_YEAR = 1900;
 const MAX_VEHICLE_YEAR = 2100;
 
+type ContractCheck = (ok: boolean, problem: string) => void;
+
 /**
  * Regras que todo anúncio precisa cumprir, venha de qual fonte vier (D-37). O coletor confere antes de gravar
  * (anúncio com problema vira falha da execução, não dado errado no catálogo) e o teste de cada adaptador também.
@@ -17,10 +19,21 @@ export function listingContractProblems(
   expected: { externalId: string; url: string },
 ): string[] {
   const problems: string[] = [];
-  const check = (ok: boolean, problem: string) => {
+  const check: ContractCheck = (ok, problem) => {
     if (!ok) problems.push(problem);
   };
 
+  checkIdentityAndCategory(listing, expected, check);
+  checkFinancialBounds(listing, check);
+  checkVehicleAndMedia(listing, check);
+  return problems;
+}
+
+function checkIdentityAndCategory(
+  listing: ListingInput,
+  expected: { externalId: string; url: string },
+  check: ContractCheck,
+): void {
   check(listing.externalId === expected.externalId, `página de outro anúncio (${listing.externalId})`);
   check(listing.url === expected.url, "URL diferente da canônica");
   check(listing.title.trim() !== "", "sem título");
@@ -29,6 +42,9 @@ export function listingContractProblems(
     listing.vehicle.category === null || toListingCategory(listing.vehicle.category) !== null,
     `categoria fora do vocabulário comum (${listing.vehicle.category})`,
   );
+}
+
+function checkFinancialBounds(listing: ListingInput, check: ContractCheck): void {
   for (const [field, value] of moneyFields(listing)) {
     check(
       value === null || (Number.isSafeInteger(value) && value >= 0 && value <= MAX_CENTS),
@@ -53,6 +69,9 @@ export function listingContractProblems(
     commissionRate === null || (Number.isInteger(commissionRate) && commissionRate >= 0 && commissionRate <= MAX_BPS),
     "comissão fora da faixa (0..10.000 bps)",
   );
+}
+
+function checkVehicleAndMedia(listing: ListingInput, check: ContractCheck): void {
   const { mileageKm, modelYear, manufactureYear } = listing.vehicle;
   check(
     mileageKm === null || (Number.isInteger(mileageKm) && mileageKm >= 0 && mileageKm <= MAX_CENTS),
@@ -76,7 +95,6 @@ export function listingContractProblems(
     listing.photoUrls.every((url) => LISTING_IMAGE_ORIGINS.some((origin) => url.startsWith(`${origin}/`))),
     "foto fora das origens liberadas na CSP (image-origins.ts)",
   );
-  return problems;
 }
 
 function moneyFields(listing: ListingInput): [string, number | null][] {
