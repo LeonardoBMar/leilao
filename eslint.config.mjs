@@ -279,17 +279,11 @@ export default defineConfig([
     ignores: ["**/*.test.{ts,tsx}"],
     rules: {
       "max-lines": ["error", { max: 400, skipBlankLines: true, skipComments: true }],
-    },
-  },
-  {
-    files: ["src/components/**/*.{ts,tsx}", "src/features/**/*.{ts,tsx}", "src/app/**/*.{ts,tsx}"],
-    ignores: ["**/*.test.{ts,tsx}"],
-    rules: {
       "max-depth": ["error", 4],
     },
   },
   {
-    files: ["src/app/**/*.ts", "src/lib/**/*.ts"],
+    files: ["src/app/**/*.ts", "src/lib/**/*.ts", "src/server/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
       complexity: ["error", 20],
