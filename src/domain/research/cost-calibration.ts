@@ -206,85 +206,99 @@ function buildSuggestions(params: {
   currentOverrides?: UserDefaultOverrides | null;
 }): PreferenceCalibrationSuggestion[] {
   if (!params.hasMinimumSample) return [];
-  const suggestions: PreferenceCalibrationSuggestion[] = [];
+  return [
+    suggestDocumentation(params.byCategory, params.currentOverrides),
+    suggestRiskReserve(params.medianCostVarianceRatio, params.currentOverrides),
+    suggestSaleDiscounts(params.salePriceBias, params.currentOverrides),
+  ].filter((item): item is PreferenceCalibrationSuggestion => item !== null);
+}
 
+function suggestDocumentation(
+  byCategory: readonly CategoryCostBias[],
+  currentOverrides?: UserDefaultOverrides | null,
+): PreferenceCalibrationSuggestion | null {
   // 1. Documentação: quando há amostra suficiente e desvio mediano ≥ R$ 100 em relação ao padrão atual.
-  const docBias = params.byCategory.find((item) => item.category === "documentation");
-  if (docBias && docBias.sampleCount >= MIN_COST_CALIBRATION_LOTS) {
-    const currentDoc = params.currentOverrides?.documentationCost ?? DEFAULT_COSTS.documentation;
-    const suggestedDoc = cents(clamp(roundToStep(docBias.medianActual, 5_000), 0, 2_000_000));
-    if (Math.abs(suggestedDoc - currentDoc) >= 10_000) {
-      suggestions.push({
-        id: "documentation",
-        title: "Ajustar documentação padrão",
-        rationale: `Sua mediana real de documentação em ${docBias.sampleCount} vendas foi diferente do padrão atual.`,
-        patch: { documentationCost: suggestedDoc },
-      });
-    }
-  }
+  const docBias = byCategory.find((item) => item.category === "documentation");
+  if (!docBias || docBias.sampleCount < MIN_COST_CALIBRATION_LOTS) return null;
 
+  const currentDoc = currentOverrides?.documentationCost ?? DEFAULT_COSTS.documentation;
+  const suggestedDoc = cents(clamp(roundToStep(docBias.medianActual, 5_000), 0, 2_000_000));
+  if (Math.abs(suggestedDoc - currentDoc) < 10_000) return null;
+
+  return {
+    id: "documentation",
+    title: "Ajustar documentação padrão",
+    rationale: `Sua mediana real de documentação em ${docBias.sampleCount} vendas foi diferente do padrão atual.`,
+    patch: { documentationCost: suggestedDoc },
+  };
+}
+
+function suggestRiskReserve(
+  medianCostVarianceRatio: number | null,
+  currentOverrides?: UserDefaultOverrides | null,
+): PreferenceCalibrationSuggestion | null {
   // 2. Reserva de risco: se o custo total realizado excede sistematicamente o previsto em ≥ 3%.
   // Nota: `medianCostVarianceRatio` mede o estouro sobre o custo previsto (que inclui o lance); como o custo
   // previsto é menor que o valor de venda, a sugestão sobre `riskReserveRateBps` é ligeiramente conservadora.
-  if (params.medianCostVarianceRatio !== null && params.medianCostVarianceRatio >= 0.03) {
-    const currentReserve = params.currentOverrides?.riskReserveRateBps ?? DEFAULT_COSTS.riskReserveRate;
-    const suggestedBps = bps(clamp(roundToStep(Math.round(params.medianCostVarianceRatio * 10_000), 50), 100, 5_000));
-    if (suggestedBps >= currentReserve + 100) {
-      suggestions.push({
-        id: "risk_reserve",
-        title: "Reforçar reserva de risco",
-        rationale: "Seus custos reais totais ficaram consistentemente acima do previsto nas vendas encerradas.",
-        patch: { riskReserveRateBps: suggestedBps },
-      });
-    }
-  }
+  if (medianCostVarianceRatio === null || medianCostVarianceRatio < 0.03) return null;
 
+  const currentReserve = currentOverrides?.riskReserveRateBps ?? DEFAULT_COSTS.riskReserveRate;
+  const suggestedBps = bps(clamp(roundToStep(Math.round(medianCostVarianceRatio * 10_000), 50), 100, 5_000));
+  if (suggestedBps < currentReserve + 100) return null;
+
+  return {
+    id: "risk_reserve",
+    title: "Reforçar reserva de risco",
+    rationale: "Seus custos reais totais ficaram consistentemente acima do previsto nas vendas encerradas.",
+    patch: { riskReserveRateBps: suggestedBps },
+  };
+}
+
+function suggestSaleDiscounts(
+  salePriceBias: SalePriceBias,
+  currentOverrides?: UserDefaultOverrides | null,
+): PreferenceCalibrationSuggestion | null {
   // 3. Desconto sobre a FIPE na venda: se o preço real de revenda difere ≥ 2% do valor esperado.
   // Ancorado ao baseline padrão (`SALE_DISCOUNT_BPS`) para garantir idempotência após aplicar a calibração.
   if (
-    params.salePriceBias.n >= MIN_COST_CALIBRATION_LOTS &&
-    params.salePriceBias.medianBiasRatio !== null &&
-    Math.abs(params.salePriceBias.medianBiasRatio) >= 0.02
+    salePriceBias.n < MIN_COST_CALIBRATION_LOTS ||
+    salePriceBias.medianBiasRatio === null ||
+    Math.abs(salePriceBias.medianBiasRatio) < 0.02
   ) {
-    // Venda abaixo do esperado (bias negativo) → aumenta o desconto sobre a FIPE; acima → reduz o desconto.
-    const deltaBps = roundToStep(Math.round(-params.salePriceBias.medianBiasRatio * 10_000), 50);
-    if (deltaBps !== 0) {
-      const targetNone = bps(clamp(SALE_DISCOUNT_BPS.none + deltaBps, 0, 8_000));
-      const targetSmall = bps(clamp(SALE_DISCOUNT_BPS.small + deltaBps, 0, 8_000));
-      const targetMedium = bps(clamp(SALE_DISCOUNT_BPS.medium + deltaBps, 0, 8_000));
-      const targetLarge = bps(clamp(SALE_DISCOUNT_BPS.large + deltaBps, 0, 8_000));
-
-      const currentNone = params.currentOverrides?.saleDiscountNoneBps ?? SALE_DISCOUNT_BPS.none;
-      const currentSmall = params.currentOverrides?.saleDiscountSmallBps ?? SALE_DISCOUNT_BPS.small;
-      const currentMedium = params.currentOverrides?.saleDiscountMediumBps ?? SALE_DISCOUNT_BPS.medium;
-      const currentLarge = params.currentOverrides?.saleDiscountLargeBps ?? SALE_DISCOUNT_BPS.large;
-
-      const hasMeaningfulChange =
-        Math.abs(targetNone - currentNone) >= 50 ||
-        Math.abs(targetSmall - currentSmall) >= 50 ||
-        Math.abs(targetMedium - currentMedium) >= 50 ||
-        Math.abs(targetLarge - currentLarge) >= 50;
-
-      if (hasMeaningfulChange) {
-        suggestions.push({
-          id: "sale_discounts",
-          title: "Calibrar desconto de revenda sobre a FIPE",
-          rationale:
-            deltaBps > 0
-              ? "Suas vendas reais saíram abaixo do valor projetado; aumentar o desconto protege o lance máximo."
-              : "Suas vendas reais superaram o valor projetado; reduzir o desconto evita perder lances viáveis.",
-          patch: {
-            saleDiscountNoneBps: targetNone,
-            saleDiscountSmallBps: targetSmall,
-            saleDiscountMediumBps: targetMedium,
-            saleDiscountLargeBps: targetLarge,
-          },
-        });
-      }
-    }
+    return null;
   }
 
-  return suggestions;
+  // Venda abaixo do esperado (bias negativo) → aumenta o desconto sobre a FIPE; acima → reduz o desconto.
+  const deltaBps = roundToStep(Math.round(-salePriceBias.medianBiasRatio * 10_000), 50);
+  if (deltaBps === 0) return null;
+
+  const targetNone = bps(clamp(SALE_DISCOUNT_BPS.none + deltaBps, 0, 8_000));
+  const targetSmall = bps(clamp(SALE_DISCOUNT_BPS.small + deltaBps, 0, 8_000));
+  const targetMedium = bps(clamp(SALE_DISCOUNT_BPS.medium + deltaBps, 0, 8_000));
+  const targetLarge = bps(clamp(SALE_DISCOUNT_BPS.large + deltaBps, 0, 8_000));
+
+  const pairs: readonly [number, number][] = [
+    [targetNone, currentOverrides?.saleDiscountNoneBps ?? SALE_DISCOUNT_BPS.none],
+    [targetSmall, currentOverrides?.saleDiscountSmallBps ?? SALE_DISCOUNT_BPS.small],
+    [targetMedium, currentOverrides?.saleDiscountMediumBps ?? SALE_DISCOUNT_BPS.medium],
+    [targetLarge, currentOverrides?.saleDiscountLargeBps ?? SALE_DISCOUNT_BPS.large],
+  ];
+  if (!pairs.some(([target, current]) => Math.abs(target - current) >= 50)) return null;
+
+  return {
+    id: "sale_discounts",
+    title: "Calibrar desconto de revenda sobre a FIPE",
+    rationale:
+      deltaBps > 0
+        ? "Suas vendas reais saíram abaixo do valor projetado; aumentar o desconto protege o lance máximo."
+        : "Suas vendas reais superaram o valor projetado; reduzir o desconto evita perder lances viáveis.",
+    patch: {
+      saleDiscountNoneBps: targetNone,
+      saleDiscountSmallBps: targetSmall,
+      saleDiscountMediumBps: targetMedium,
+      saleDiscountLargeBps: targetLarge,
+    },
+  };
 }
 
 /** Mescla todos os patches sugeridos num único objeto aplicável em `user_preferences`. */
