@@ -125,28 +125,40 @@ export function parseResearchParams(raw: Readonly<Record<string, string | string
   );
 }
 
+const compactParams = (params: Record<string, string | undefined>): Record<string, string> =>
+  Object.fromEntries(Object.entries(params).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])));
+
+const nonDefault = <T>(value: T, fallback: T): T | undefined => (value === fallback ? undefined : value);
+
+const yearParam = (vehicle: ResearchFilters["vehicle"], value: number | null): string | undefined =>
+  vehicle === null || value === null ? undefined : value.toString();
+
+function compareParams(compare: ResearchFilters["compare"]): Record<string, string | undefined> {
+  if (!compare) return {};
+  return {
+    vsmarca: compare.vehicle?.brand,
+    vsmodelo: compare.vehicle?.model,
+    vsuf: compare.state ?? undefined,
+  };
+}
+
 /** Filtros → parâmetros da URL, sem os padrões. Inverso de `parseResearchParams`. */
 export function researchParams(filters: ResearchFilters): Record<string, string> {
-  const params: Record<string, string | undefined> = {
-    categoria: filters.category === DEFAULT_RESEARCH_FILTERS.category ? undefined : filters.category,
-    condicao: filters.condition === DEFAULT_RESEARCH_FILTERS.condition ? undefined : filters.condition,
+  return compactParams({
+    categoria: nonDefault(filters.category, DEFAULT_RESEARCH_FILTERS.category),
+    condicao: nonDefault(filters.condition, DEFAULT_RESEARCH_FILTERS.condition),
     marca: filters.vehicle?.brand,
     modelo: filters.vehicle?.model,
     uf: filters.state ?? undefined,
-    anode: filters.vehicle === null ? undefined : filters.yearFrom?.toString(),
-    anoate: filters.vehicle === null ? undefined : filters.yearTo?.toString(),
+    anode: yearParam(filters.vehicle, filters.yearFrom),
+    anoate: yearParam(filters.vehicle, filters.yearTo),
     fonte: filters.source ?? undefined,
     kmate: filters.maxKm?.toString(),
-    vsmarca: filters.compare?.vehicle?.brand,
-    vsmodelo: filters.compare?.vehicle?.model,
-    vsuf: filters.compare?.state ?? undefined,
-    medida: filters.metric === DEFAULT_RESEARCH_FILTERS.metric ? undefined : filters.metric,
+    ...compareParams(filters.compare),
+    medida: nonDefault(filters.metric, DEFAULT_RESEARCH_FILTERS.metric),
     periodo: filters.period?.toString(),
     venda: filters.sale ?? undefined,
-  };
-  return Object.fromEntries(
-    Object.entries(params).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
-  );
+  });
 }
 
 const FIPE_CODE = /^\d{6}-\d$/;
@@ -201,20 +213,17 @@ export function parseEvaluateParams(raw: Readonly<Record<string, string | string
 
 /** Filtros do Avaliar → parâmetros da URL, sem os padrões. Inverso de `parseEvaluateParams`. */
 export function evaluateParams(filters: EvaluateFilters): Record<string, string> {
-  const params: Record<string, string | undefined> = {
+  return compactParams({
     marca: filters.vehicle?.brand,
     modelo: filters.vehicle?.model,
     familia: filters.vehicle === null ? undefined : (filters.family ?? undefined),
     versao: filters.vehicle === null ? undefined : (filters.version ?? undefined),
-    anode: filters.vehicle === null ? undefined : filters.yearFrom?.toString(),
-    anoate: filters.vehicle === null ? undefined : filters.yearTo?.toString(),
+    anode: yearParam(filters.vehicle, filters.yearFrom),
+    anoate: yearParam(filters.vehicle, filters.yearTo),
     kmate: filters.maxKm?.toString(),
-    condicao: filters.condition === DEFAULT_EVALUATE_FILTERS.condition ? undefined : filters.condition,
+    condicao: nonDefault(filters.condition, DEFAULT_EVALUATE_FILTERS.condition),
     origem: filters.origin ?? undefined,
     lote: filters.lot ?? undefined,
     fora: filters.excluded.length === 0 ? undefined : filters.excluded.join(","),
-  };
-  return Object.fromEntries(
-    Object.entries(params).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
-  );
+  });
 }
