@@ -11,7 +11,7 @@ import { calendarDateToUtc, toZonedDateInput } from "@/lib/dates";
 import { formatBps, formatBRL } from "@/lib/format";
 import { err, ok, type Result } from "@/lib/result";
 import { db, isUniqueViolation } from "@/server/db";
-import { lookupVehicleFipe } from "@/server/fipe/lookup";
+import { type FipeLookupResult, lookupVehicleFipe } from "@/server/fipe/lookup";
 import { fetchExternalLotHtml, type SafeFetchError } from "@/server/import-fetch";
 import { getRecentEstimateIndex } from "@/server/market/sold-sales";
 
@@ -175,20 +175,10 @@ export async function importExternalLotForOwner(
     getRecentEstimateIndex(),
   ]);
 
-  const fipeCents = input.fipeValueCents ?? fipeLookup?.value ?? null;
-  const fipeRefMonth = input.fipeRefMonth ?? fipeLookup?.refMonth ?? null;
-  const fipeSource =
-    input.fipeValueCents !== null
-      ? "Informada na importação"
-      : fipeLookup
-        ? fipeLookup.origin === "fipe_version"
-          ? "Tabela FIPE (casada na importação)"
-          : "Tabela FIPE (família aproximada)"
-        : null;
-
+  const fipe = resolveFipeContext(input, fipeLookup);
   const assumptions = defaultAssumptions(
     {
-      fipe: fipeCents,
+      fipe: fipe.fipeCents,
       isMotorcycle: input.isMotorcycle,
       damageLevel: input.damageLevel,
       airbagDeployed: false,
@@ -201,8 +191,59 @@ export async function importExternalLotForOwner(
     },
     costOverrides,
   );
+  const calcOutcome = calculateMaxBidFromAssumptions(assumptions);
+  const market = estimatePrice(
+    {
+      brand: input.brand,
+      model: input.model,
+      modelYear: input.modelYear,
+      mileageKm: input.mileageKm,
+      category: input.isMotorcycle ? "Motos" : "Carros",
+      damageLevel: input.damageLevel,
+      fipeCode: fipeLookup?.fipeCode ?? null,
+      origin: null,
+      marketValue: fipe.fipeCents,
+    },
+    estimateIndex,
+  );
 
-  const calcOutcome = calculateMaxBid({
+  try {
+    const created = await persistImportedLot(ownerId, input, assumptions, fipe, buildDraftNotes(input, fipe));
+    return ok({
+      ...created,
+      maxBidCents: calcOutcome.kind === "viable" ? calcOutcome.maxBid : null,
+      isViable: calcOutcome.kind === "incomplete" ? null : calcOutcome.kind === "viable",
+      fipeCents: fipe.fipeCents,
+      marketBand: formatMarketBand(market),
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return err("duplicate_lot_number");
+    throw error;
+  }
+}
+
+type FipeContext = {
+  fipeCents: Cents | null;
+  fipeRefMonth: Date | null;
+  fipeSource: string | null;
+};
+
+function resolveFipeContext(input: ExternalLotCreateInput, fipeLookup: FipeLookupResult | null): FipeContext {
+  const fipeCents = input.fipeValueCents ?? fipeLookup?.value ?? null;
+  const fipeRefMonth = input.fipeRefMonth ?? fipeLookup?.refMonth ?? null;
+  const fipeSource =
+    input.fipeValueCents !== null
+      ? "Informada na importação"
+      : fipeLookup === null
+        ? null
+        : fipeLookup.origin === "fipe_version"
+          ? "Tabela FIPE (casada na importação)"
+          : "Tabela FIPE (família aproximada)";
+  return { fipeCents, fipeRefMonth, fipeSource };
+}
+
+function calculateMaxBidFromAssumptions(assumptions: ReturnType<typeof defaultAssumptions>) {
+  return calculateMaxBid({
     marketValue: assumptions.marketValue,
     repairCost: assumptions.repairCost,
     documentationCost: assumptions.documentationCost,
@@ -221,146 +262,132 @@ export async function importExternalLotForOwner(
     desiredMargin: null,
     desiredMarginRateBps: assumptions.desiredMarginRateBps,
   });
+}
 
-  const market = estimatePrice(
-    {
-      brand: input.brand,
-      model: input.model,
-      modelYear: input.modelYear,
-      mileageKm: input.mileageKm,
-      category: input.isMotorcycle ? "Motos" : "Carros",
-      damageLevel: input.damageLevel,
-      fipeCode: fipeLookup?.fipeCode ?? null,
-      origin: null,
-      marketValue: fipeCents,
-    },
-    estimateIndex,
-  );
-
-  const safeAuctionName = redactVehicleIds(input.auctionName);
-  const safeVehicleVersion = input.vehicleVersion ? redactVehicleIds(input.vehicleVersion) : null;
-  const safeNotes = input.notes ? redactVehicleIds(input.notes) : null;
-  const draftNotesLines = [
+function buildDraftNotes(input: ExternalLotCreateInput, fipe: FipeContext): string {
+  return [
     `${IMPORTED_DRAFT_NOTES_PREFIX}${input.auctioneer} (Importador Universal). Revise antes de fixar.`,
-    fipeCents !== null ? `- FIPE: ${formatBRL(fipeCents)}${fipeSource ? ` (${fipeSource})` : ""}` : null,
+    fipe.fipeCents !== null
+      ? `- FIPE: ${formatBRL(fipe.fipeCents)}${fipe.fipeSource ? ` (${fipe.fipeSource})` : ""}`
+      : null,
     input.commissionRateBps !== null ? `- Comissão importada: ${formatBps(input.commissionRateBps)}` : null,
     input.otherFeesCents !== null ? `- Outras taxas importadas: ${formatBRL(input.otherFeesCents)}` : null,
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
+function formatMarketBand(market: ReturnType<typeof estimatePrice>): ImportedLotOutcome["marketBand"] {
+  if (market.kind !== "comparables" && market.kind !== "market_ratio") return null;
+  return {
+    lowCents: market.low,
+    medianCents: market.median,
+    highCents: market.high,
+    sampleSize: market.n,
+    basis: market.kind,
+  };
+}
+
+async function persistImportedLot(
+  ownerId: string,
+  input: ExternalLotCreateInput,
+  assumptions: ReturnType<typeof defaultAssumptions>,
+  fipe: FipeContext,
+  notes: string,
+): Promise<{ auctionId: string; lotId: string; analysisId: string }> {
   const now = new Date();
   const startsAt = input.startsAt ?? new Date(now.getTime() + 24 * 60 * 60 * 1000);
   const marketReferenceDate = calendarDateToUtc(toZonedDateInput(now));
+  const safeAuctionName = redactVehicleIds(input.auctionName);
+  const safeVehicleVersion = input.vehicleVersion ? redactVehicleIds(input.vehicleVersion) : null;
+  const safeNotes = input.notes ? redactVehicleIds(input.notes) : null;
 
-  try {
-    const created = await db.$transaction(async (tx) => {
-      const existingAuction = await tx.auction.findFirst({
-        where: {
-          ownerId,
-          archivedAt: null,
-          status: { in: ["scheduled", "in_progress"] },
-          auctioneer: input.auctioneer,
-          name: safeAuctionName,
-        },
-        orderBy: { startsAt: "desc" },
-        select: { id: true },
-      });
-
-      const auctionId =
-        existingAuction?.id ??
-        (
-          await tx.auction.create({
-            data: {
-              ownerId,
-              name: safeAuctionName,
-              auctioneer: input.auctioneer,
-              origin: "other",
-              status: "scheduled",
-              startsAt,
-              city: input.city,
-              state: input.state,
-            },
-            select: { id: true },
-          })
-        ).id;
-
-      const lot = await tx.lot.create({
-        data: {
-          ownerId,
-          auctionId,
-          lotNumber: input.lotNumber,
-          brand: input.brand,
-          model: input.model,
-          vehicleVersion: safeVehicleVersion,
-          manufactureYear: input.manufactureYear,
-          modelYear: input.modelYear,
-          mileageKm: input.mileageKm,
-          currentBidCents: input.currentBidCents,
-          currentBidObservedAt: input.currentBidCents === null ? null : now,
-          lotUrl: input.lotUrl,
-          isFollowed: true,
-          notes: safeNotes,
-        },
-        select: { id: true },
-      });
-
-      const analysis = await tx.analysis.create({
-        data: {
-          ownerId,
-          lotId: lot.id,
-          version: 1,
-          status: "draft",
-          createdAt: now,
-          updatedAt: now,
-          marketValueCents: assumptions.marketValue,
-          marketReferenceDate: assumptions.marketValue === null ? null : marketReferenceDate,
-          marketReferenceSource:
-            assumptions.marketValue === null || assumptions.basis.saleDiscount === null
-              ? null
-              : `FIPE − ${formatBps(assumptions.basis.saleDiscount)} (importação)`,
-          fipeValueCents: fipeCents,
-          fipeReferenceMonth: fipeRefMonth,
-          fipeReferenceSource: fipeSource,
-          repairCostCents: assumptions.repairCost,
-          documentationCostCents: assumptions.documentationCost,
-          transportCostCents: assumptions.transportCost,
-          tiresCostCents: assumptions.tiresCost,
-          serviceCostCents: assumptions.serviceCost,
-          otherFeesCents: assumptions.otherFees,
-          debtsCostCents: assumptions.debtsCost,
-          sellingCostCents: assumptions.sellingCost,
-          taxCostCents: assumptions.taxCost,
-          commissionMode: "percentage",
-          commissionRateBps: assumptions.commissionRateBps,
-          riskReserveBps: assumptions.riskReserveRateBps,
-          desiredMarginBps: assumptions.desiredMarginRateBps,
-          notes: draftNotesLines.join("\n"),
-        },
-        select: { id: true },
-      });
-
-      return { auctionId, lotId: lot.id, analysisId: analysis.id };
+  return db.$transaction(async (tx) => {
+    const existingAuction = await tx.auction.findFirst({
+      where: {
+        ownerId,
+        archivedAt: null,
+        status: { in: ["scheduled", "in_progress"] },
+        auctioneer: input.auctioneer,
+        name: safeAuctionName,
+      },
+      orderBy: { startsAt: "desc" },
+      select: { id: true },
     });
 
-    const marketBand =
-      market.kind === "comparables" || market.kind === "market_ratio"
-        ? {
-            lowCents: market.low,
-            medianCents: market.median,
-            highCents: market.high,
-            sampleSize: market.n,
-            basis: market.kind,
-          }
-        : null;
+    const auctionId =
+      existingAuction?.id ??
+      (
+        await tx.auction.create({
+          data: {
+            ownerId,
+            name: safeAuctionName,
+            auctioneer: input.auctioneer,
+            origin: "other",
+            status: "scheduled",
+            startsAt,
+            city: input.city,
+            state: input.state,
+          },
+          select: { id: true },
+        })
+      ).id;
 
-    return ok({
-      ...created,
-      maxBidCents: calcOutcome.kind === "viable" ? calcOutcome.maxBid : null,
-      isViable: calcOutcome.kind === "incomplete" ? null : calcOutcome.kind === "viable",
-      fipeCents,
-      marketBand,
+    const lot = await tx.lot.create({
+      data: {
+        ownerId,
+        auctionId,
+        lotNumber: input.lotNumber,
+        brand: input.brand,
+        model: input.model,
+        vehicleVersion: safeVehicleVersion,
+        manufactureYear: input.manufactureYear,
+        modelYear: input.modelYear,
+        mileageKm: input.mileageKm,
+        currentBidCents: input.currentBidCents,
+        currentBidObservedAt: input.currentBidCents === null ? null : now,
+        lotUrl: input.lotUrl,
+        isFollowed: true,
+        notes: safeNotes,
+      },
+      select: { id: true },
     });
-  } catch (error) {
-    if (isUniqueViolation(error)) return err("duplicate_lot_number");
-    throw error;
-  }
+
+    const analysis = await tx.analysis.create({
+      data: {
+        ownerId,
+        lotId: lot.id,
+        version: 1,
+        status: "draft",
+        createdAt: now,
+        updatedAt: now,
+        marketValueCents: assumptions.marketValue,
+        marketReferenceDate: assumptions.marketValue === null ? null : marketReferenceDate,
+        marketReferenceSource:
+          assumptions.marketValue === null || assumptions.basis.saleDiscount === null
+            ? null
+            : `FIPE − ${formatBps(assumptions.basis.saleDiscount)} (importação)`,
+        fipeValueCents: fipe.fipeCents,
+        fipeReferenceMonth: fipe.fipeRefMonth,
+        fipeReferenceSource: fipe.fipeSource,
+        repairCostCents: assumptions.repairCost,
+        documentationCostCents: assumptions.documentationCost,
+        transportCostCents: assumptions.transportCost,
+        tiresCostCents: assumptions.tiresCost,
+        serviceCostCents: assumptions.serviceCost,
+        otherFeesCents: assumptions.otherFees,
+        debtsCostCents: assumptions.debtsCost,
+        sellingCostCents: assumptions.sellingCost,
+        taxCostCents: assumptions.taxCost,
+        commissionMode: "percentage",
+        commissionRateBps: assumptions.commissionRateBps,
+        riskReserveBps: assumptions.riskReserveRateBps,
+        desiredMarginBps: assumptions.desiredMarginRateBps,
+        notes,
+      },
+      select: { id: true },
+    });
+
+    return { auctionId, lotId: lot.id, analysisId: analysis.id };
+  });
 }
