@@ -80,23 +80,25 @@ export type CutVehicle = Pick<
   "brand" | "model" | "category" | "fipeCode" | "modelYear" | "mileageKm" | "damageLevel" | "origin"
 >;
 
+const CUT_CHECKS: readonly [CutDimension, (sale: CutVehicle, filters: EvaluateFilters) => boolean][] = [
+  ["family", (sale, f) => f.family === null || vehicleFamilyKey(sale.brand, sale.model, sale.category) === f.family],
+  ["version", (sale, f) => f.version === null || sale.fipeCode === f.version],
+  ["years", matchesYearsCut],
+  // Sem km informado não dá para dizer que está abaixo do teto (a Pesquisa faz o mesmo).
+  ["km", (sale, f) => f.maxKm === null || (sale.mileageKm !== null && sale.mileageKm <= f.maxKm)],
+  ["condition", (sale, f) => sale.damageLevel === DAMAGE_OF_CONDITION[f.condition]],
+  ["origin", (sale, f) => f.origin === null || sale.origin === f.origin],
+];
+
+function matchesYearsCut(sale: CutVehicle, filters: EvaluateFilters): boolean {
+  if (filters.yearFrom !== null && (sale.modelYear === null || sale.modelYear < filters.yearFrom)) return false;
+  if (filters.yearTo !== null && (sale.modelYear === null || sale.modelYear > filters.yearTo)) return false;
+  return true;
+}
+
 /** O veículo (já do modelo base, pela consulta) está no recorte? `skip` ignora uma dimensão. */
 export function inCut(sale: CutVehicle, filters: EvaluateFilters, skip?: CutDimension): boolean {
-  if (skip !== "family" && filters.family !== null) {
-    if (vehicleFamilyKey(sale.brand, sale.model, sale.category) !== filters.family) return false;
-  }
-  if (skip !== "version" && filters.version !== null && sale.fipeCode !== filters.version) return false;
-  if (skip !== "years") {
-    if (filters.yearFrom !== null && (sale.modelYear === null || sale.modelYear < filters.yearFrom)) return false;
-    if (filters.yearTo !== null && (sale.modelYear === null || sale.modelYear > filters.yearTo)) return false;
-  }
-  // Sem km informado não dá para dizer que está abaixo do teto (a Pesquisa faz o mesmo).
-  if (skip !== "km" && filters.maxKm !== null && (sale.mileageKm === null || sale.mileageKm > filters.maxKm)) {
-    return false;
-  }
-  if (skip !== "condition" && sale.damageLevel !== DAMAGE_OF_CONDITION[filters.condition]) return false;
-  if (skip !== "origin" && filters.origin !== null && sale.origin !== filters.origin) return false;
-  return true;
+  return CUT_CHECKS.every(([dimension, matches]) => dimension === skip || matches(sale, filters));
 }
 
 export type EvaluateAnswer =
