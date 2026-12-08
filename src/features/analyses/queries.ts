@@ -64,67 +64,71 @@ export function toInputs(row: InputRow): AnalysisInputs {
   };
 }
 
+const analysisDetailSelect = {
+  id: true,
+  version: true,
+  status: true,
+  ...analysisColumns,
+  marketReferenceDate: true,
+  marketReferenceSource: true,
+  fipeValueCents: true,
+  fipeReferenceMonth: true,
+  fipeReferenceSource: true,
+  expectedHoldDays: true,
+  notes: true,
+  knownResultAtCreation: true,
+  isViable: true,
+  maxBidCents: true,
+  totalAtMaxBidCents: true,
+  marginAtMaxBidCents: true,
+  formulaVersion: true,
+  fixedAt: true,
+  marketSnapshot: true,
+  createdAt: true,
+  updatedAt: true,
+  lot: {
+    select: {
+      id: true,
+      lotNumber: true,
+      brand: true,
+      model: true,
+      vehicleVersion: true,
+      modelYear: true,
+      mileageKm: true,
+      lotUrl: true,
+      currentBidCents: true,
+      diligenceChecklist: true,
+      auction: { select: { id: true, name: true, city: true, state: true } },
+      analyses: { where: { status: "draft" }, select: { id: true } },
+      _count: { select: { results: true } },
+      listing: {
+        select: {
+          ...relistListingSelect,
+          category: true,
+          hasKey: true,
+          recoveryType: true,
+          conditionFlags: true,
+          inspectionResult: true,
+          inspectionNotes: true,
+          photoUrls: true,
+          marketValueCents: true,
+          marketValueOrigin: true,
+          marketValueRefMonth: true,
+          source: { select: { name: true } },
+        },
+      },
+    },
+  },
+} satisfies Prisma.AnalysisSelect;
+
+type AnalysisDetailRow = Prisma.AnalysisGetPayload<{ select: typeof analysisDetailSelect }>;
+
 /** `null` para inexistente ou de outro dono; quem renderiza decide `notFound()`. */
 export async function getAnalysis(id: string): Promise<AnalysisDetail | null> {
   const user = await requireUser();
   const row = await db.analysis.findFirst({
     where: { id, ownerId: user.id },
-    select: {
-      id: true,
-      version: true,
-      status: true,
-      ...analysisColumns,
-      marketReferenceDate: true,
-      marketReferenceSource: true,
-      fipeValueCents: true,
-      fipeReferenceMonth: true,
-      fipeReferenceSource: true,
-      expectedHoldDays: true,
-      notes: true,
-      knownResultAtCreation: true,
-      isViable: true,
-      maxBidCents: true,
-      totalAtMaxBidCents: true,
-      marginAtMaxBidCents: true,
-      formulaVersion: true,
-      fixedAt: true,
-      marketSnapshot: true,
-      createdAt: true,
-      updatedAt: true,
-      lot: {
-        select: {
-          id: true,
-          lotNumber: true,
-          brand: true,
-          model: true,
-          vehicleVersion: true,
-          modelYear: true,
-          mileageKm: true,
-          lotUrl: true,
-          currentBidCents: true,
-          diligenceChecklist: true,
-          auction: { select: { id: true, name: true, city: true, state: true } },
-          analyses: { where: { status: "draft" }, select: { id: true } },
-          _count: { select: { results: true } },
-          listing: {
-            select: {
-              ...relistListingSelect,
-              category: true,
-              hasKey: true,
-              recoveryType: true,
-              conditionFlags: true,
-              inspectionResult: true,
-              inspectionNotes: true,
-              photoUrls: true,
-              marketValueCents: true,
-              marketValueOrigin: true,
-              marketValueRefMonth: true,
-              source: { select: { name: true } },
-            },
-          },
-        },
-      },
-    },
+    select: analysisDetailSelect,
   });
   if (!row) return null;
 
@@ -135,66 +139,108 @@ export async function getAnalysis(id: string): Promise<AnalysisDetail | null> {
     version: row.version,
     status: row.status,
     inputs: toInputs(row),
-    references: {
-      marketReferenceDate: row.marketReferenceDate,
-      marketReferenceSource: row.marketReferenceSource,
-      fipeValue: money(row.fipeValueCents),
-      fipeReferenceMonth: row.fipeReferenceMonth,
-      fipeReferenceSource: row.fipeReferenceSource,
-      expectedHoldDays: row.expectedHoldDays,
-      notes: row.notes,
-      knownResultAtCreation: row.knownResultAtCreation,
-    },
-    outputs:
-      row.status === "fixed" && row.isViable !== null && row.formulaVersion !== null
-        ? {
-            isViable: row.isViable,
-            maxBid: money(row.maxBidCents),
-            totalAtMaxBid: money(row.totalAtMaxBidCents),
-            marginAtMaxBid: money(row.marginAtMaxBidCents),
-            formulaVersion: row.formulaVersion,
-          }
-        : null,
+    references: buildAnalysisReferences(row),
+    outputs: buildAnalysisOutputs(row),
     fixedAt: row.fixedAt,
     marketSnapshot: readMarketSnapshot(row.marketSnapshot),
     createdAt: row.createdAt,
-    // Sem anúncio ligado, o botão "Estimar a partir da FIPE" supõe carro sem sinistro declarado.
-    vehicle: {
-      isMotorcycle: lot.listing?.category === "Motos",
-      damageLevel: lot.listing?.damageLevel ?? null,
-      airbagDeployed: lot.listing?.conditionFlags.includes("airbag_deployed") ?? false,
-      missingParts: lot.listing?.conditionFlags.includes("missing_parts") ?? false,
-    },
+    vehicle: buildAnalysisVehicle(lot.listing),
     updatedAt: row.updatedAt,
-    lot: {
-      id: lot.id,
-      lotNumber: lot.lotNumber,
-      title: `${lot.brand} ${lot.model} ${lot.modelYear}`,
-      currentBid: money(lot.currentBidCents),
-      hasResult: lot._count.results > 0,
-      diligence: summarizeDiligence(parseDiligenceChecklist(lot.diligenceChecklist)),
-      auction: { id: lot.auction.id, name: lot.auction.name },
-      context: {
-        vehicleVersion: lot.vehicleVersion,
-        mileageKm: lot.mileageKm,
-        lotUrl: lot.lotUrl ?? lot.listing?.url ?? null,
-        sourceName: lot.listing?.source.name ?? null,
-        city: lot.listing?.city ?? lot.auction.city,
-        state: lot.listing?.state ?? lot.auction.state,
-        endsAt: lot.listing?.endsAt ?? null,
-        fuel: lot.listing?.fuel ?? null,
-        hasKey: lot.listing?.hasKey ?? null,
-        recoveryType: lot.listing?.recoveryType ?? null,
-        damageLevel: lot.listing?.damageLevel ?? null,
-        conditionFlags: lot.listing?.conditionFlags ?? [],
-        inspection: lot.listing?.inspectionResult ?? null,
-        inspectionNotes: lot.listing?.inspectionNotes ?? null,
-        listingPhotoUrls: lot.listing?.photoUrls ?? [],
-        relist,
-      },
-    },
+    lot: buildAnalysisLot(lot, relist),
     listingFipe: lot.listing === null ? null : listingFipeOf(lot.listing),
     openDraftId: lot.analyses[0]?.id ?? null,
+  };
+}
+
+function buildAnalysisReferences(row: AnalysisDetailRow): AnalysisDetail["references"] {
+  return {
+    marketReferenceDate: row.marketReferenceDate,
+    marketReferenceSource: row.marketReferenceSource,
+    fipeValue: money(row.fipeValueCents),
+    fipeReferenceMonth: row.fipeReferenceMonth,
+    fipeReferenceSource: row.fipeReferenceSource,
+    expectedHoldDays: row.expectedHoldDays,
+    notes: row.notes,
+    knownResultAtCreation: row.knownResultAtCreation,
+  };
+}
+
+function buildAnalysisOutputs(row: AnalysisDetailRow): AnalysisDetail["outputs"] {
+  if (row.status !== "fixed" || row.isViable === null || row.formulaVersion === null) return null;
+  return {
+    isViable: row.isViable,
+    maxBid: money(row.maxBidCents),
+    totalAtMaxBid: money(row.totalAtMaxBidCents),
+    marginAtMaxBid: money(row.marginAtMaxBidCents),
+    formulaVersion: row.formulaVersion,
+  };
+}
+
+function buildAnalysisVehicle(listing: AnalysisDetailRow["lot"]["listing"]): AnalysisDetail["vehicle"] {
+  // Sem anúncio ligado, o botão "Estimar a partir da FIPE" supõe carro sem sinistro declarado.
+  return {
+    isMotorcycle: listing?.category === "Motos",
+    damageLevel: listing?.damageLevel ?? null,
+    airbagDeployed: listing?.conditionFlags.includes("airbag_deployed") ?? false,
+    missingParts: listing?.conditionFlags.includes("missing_parts") ?? false,
+  };
+}
+
+function buildAnalysisLot(
+  lot: AnalysisDetailRow["lot"],
+  relist: AnalysisDetail["lot"]["context"]["relist"],
+): AnalysisDetail["lot"] {
+  return {
+    id: lot.id,
+    lotNumber: lot.lotNumber,
+    title: `${lot.brand} ${lot.model} ${lot.modelYear}`,
+    currentBid: money(lot.currentBidCents),
+    hasResult: lot._count.results > 0,
+    diligence: summarizeDiligence(parseDiligenceChecklist(lot.diligenceChecklist)),
+    auction: { id: lot.auction.id, name: lot.auction.name },
+    context: buildAnalysisLotContext(lot, lot.listing, relist),
+  };
+}
+
+function buildAnalysisLotContext(
+  lot: AnalysisDetailRow["lot"],
+  listing: AnalysisDetailRow["lot"]["listing"],
+  relist: AnalysisDetail["lot"]["context"]["relist"],
+): AnalysisDetail["lot"]["context"] {
+  const base = { vehicleVersion: lot.vehicleVersion, mileageKm: lot.mileageKm, relist };
+  if (listing === null) {
+    return {
+      ...base,
+      lotUrl: lot.lotUrl,
+      sourceName: null,
+      city: lot.auction.city,
+      state: lot.auction.state,
+      endsAt: null,
+      fuel: null,
+      hasKey: null,
+      recoveryType: null,
+      damageLevel: null,
+      conditionFlags: [],
+      inspection: null,
+      inspectionNotes: null,
+      listingPhotoUrls: [],
+    };
+  }
+  return {
+    ...base,
+    lotUrl: lot.lotUrl ?? listing.url,
+    sourceName: listing.source.name,
+    city: listing.city ?? lot.auction.city,
+    state: listing.state ?? lot.auction.state,
+    endsAt: listing.endsAt,
+    fuel: listing.fuel,
+    hasKey: listing.hasKey,
+    recoveryType: listing.recoveryType,
+    damageLevel: listing.damageLevel,
+    conditionFlags: listing.conditionFlags,
+    inspection: listing.inspectionResult,
+    inspectionNotes: listing.inspectionNotes,
+    listingPhotoUrls: listing.photoUrls,
   };
 }
 
