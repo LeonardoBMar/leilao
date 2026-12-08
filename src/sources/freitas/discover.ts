@@ -127,27 +127,37 @@ export function isVehicleAuction(auction: FreitasAuction): boolean {
 
 /** Cartões da lista de um leilão. Página sem cartões ("Nenhum lote localizado") devolve lista vazia. */
 export function parseFreitasCards(html: string): FreitasCard[] {
-  const cards: FreitasCard[] = [];
-  for (const block of html.split(/class="cardlote"/).slice(1)) {
-    const lotNumber = Number(/loteNumero=(\d+)/.exec(block)?.[1]);
-    if (!Number.isInteger(lotNumber) || lotNumber <= 0) continue;
-    const date = /cardLote-data">\s*<span[^>]*>([^<]*)<\/span>\s*<span[^>]*>([^<]*)</.exec(block);
-    const rawPhoto = /<img src="([^"]+)" class="cardLote-img"/.exec(block)?.[1];
-    cards.push({
-      lotNumber,
-      // Lote "em loteamento" vem sem o número no cartão.
-      lotLabel: plain(/cardLote-lote">([^<]*)</.exec(block)?.[1] ?? "") || String(lotNumber).padStart(3, "0"),
-      date: plain(date?.[1] ?? ""),
-      time: plain(date?.[2] ?? ""),
-      description: redactVehicleIds(plain(/cardLote-descVeic">\s*<span>([^<]*)</.exec(block)?.[1] ?? "")),
-      valueText: plain(/cardLote-vlr">([^<]*)</.exec(block)?.[1] ?? ""),
-      valueLabel: plain(/cardLote-lance">([^<]*)</.exec(block)?.[1] ?? ""),
-      origin: plain(/cardLote-details">\s*<span[^>]*>([^<]*)</.exec(block)?.[1] ?? ""),
-      statusText: plain(/cardLote-btn[^>]*>([^<]*)</.exec(block)?.[1] ?? ""),
-      photo: rawPhoto?.startsWith(PHOTO_PREFIX) ? rawPhoto : null,
+  return html
+    .split(/class="cardlote"/)
+    .slice(1)
+    .flatMap((block) => {
+      const card = parseFreitasCard(block);
+      return card ? [card] : [];
     });
-  }
-  return cards;
+}
+
+function cardField(block: string, pattern: RegExp): string {
+  return plain(pattern.exec(block)?.[1] ?? "");
+}
+
+function parseFreitasCard(block: string): FreitasCard | null {
+  const lotNumber = Number(/loteNumero=(\d+)/.exec(block)?.[1]);
+  if (!Number.isInteger(lotNumber) || lotNumber <= 0) return null;
+  const date = /cardLote-data">\s*<span[^>]*>([^<]*)<\/span>\s*<span[^>]*>([^<]*)</.exec(block);
+  const rawPhoto = /<img src="([^"]+)" class="cardLote-img"/.exec(block)?.[1];
+  return {
+    lotNumber,
+    // Lote "em loteamento" vem sem o número no cartão.
+    lotLabel: cardField(block, /cardLote-lote">([^<]*)</) || String(lotNumber).padStart(3, "0"),
+    date: plain(date?.[1] ?? ""),
+    time: plain(date?.[2] ?? ""),
+    description: redactVehicleIds(cardField(block, /cardLote-descVeic">\s*<span>([^<]*)</)),
+    valueText: cardField(block, /cardLote-vlr">([^<]*)</),
+    valueLabel: cardField(block, /cardLote-lance">([^<]*)</),
+    origin: cardField(block, /cardLote-details">\s*<span[^>]*>([^<]*)</),
+    statusText: cardField(block, /cardLote-btn[^>]*>([^<]*)</),
+    photo: rawPhoto?.startsWith(PHOTO_PREFIX) ? rawPhoto : null,
+  };
 }
 
 /** Tipos de lote do leilão: id e nome. Resposta fora do formato vira lista vazia. */
