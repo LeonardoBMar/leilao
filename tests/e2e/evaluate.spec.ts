@@ -57,6 +57,8 @@ test("tirar uma venda da conta grava na URL e dá para voltar", async ({ page })
 
 test("abrir pelo lote usa o lote como alvo", async ({ page }) => {
   await page.goto("/mercado");
+  // A entrada inteira (inclusive os atalhos de lote) chega junto com o título; `count()` não espera o streaming.
+  await expect(page.getByRole("heading", { name: "Quanto este veículo costuma sair em leilão?" })).toBeVisible();
   // Só os atalhos de lote (href com `lote=`): com mais lotes que o limite mostrado, "Ver todos" vem antes na região.
   const lot = page.getByRole("region", { name: "Seus lotes" }).locator('a[href*="lote="]').first();
   test.skip((await lot.count()) === 0, "Usuário sem lotes.");
@@ -70,6 +72,9 @@ test("abrir pelo lote usa o lote como alvo", async ({ page }) => {
 test("lotes abertos do recorte oferecem analisar e abrir o anúncio", async ({ page }) => {
   await page.goto("/mercado");
   test.skip(!(await pickTopModel(page)), "Nenhum modelo com venda.");
+  // Os blocos do recorte chegam por streaming; `count()` não espera. Aguarda as vendas e a rede parar antes de decidir.
+  await expect(region(page, /^Vendas do recorte/)).toBeVisible();
+  await page.waitForLoadState("networkidle");
   const open = region(page, /^Lotes abertos do recorte/);
   test.skip(
     (await open.count()) === 0 || (await open.getByText("Nenhum lote aberto neste recorte").count()) > 0,
