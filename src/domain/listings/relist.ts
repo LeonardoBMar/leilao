@@ -129,65 +129,71 @@ export function matchesRelistCandidate(
   candidate: RelistRecord,
   options: RelistMatchOptions = {},
 ): boolean {
-  const maxMileageDiffKm = options.maxMileageDiffKm ?? RELIST_MAX_MILEAGE_DIFF_KM;
-  const lookbackDays = options.lookbackDays ?? RELIST_LOOKBACK_DAYS;
-
   if (candidate.id === target.id || candidate.externalId === target.externalId) return false;
   if (!isRelistEligible(target) || !isRelistEligible(candidate)) return false;
 
+  const maxMileageDiffKm = options.maxMileageDiffKm ?? RELIST_MAX_MILEAGE_DIFF_KM;
+  const lookbackDays = options.lookbackDays ?? RELIST_LOOKBACK_DAYS;
+  if (!hasMatchingVehicleCore(target, candidate, maxMileageDiffKm)) return false;
+
+  const targetRef = relistReferenceDate(target);
+  const candidateRef = relistReferenceDate(candidate);
+  if (!fitsRelistTimeWindow(targetRef, candidateRef, lookbackDays)) return false;
+  if (isSameAuctionEvent(target, candidate, targetRef, candidateRef)) return false;
+  if (isSimultaneousListing(target, candidate)) return false;
+  if (!matchesLocation(target, candidate)) return false;
+  return !hasConflictingAttribute(target, candidate);
+}
+
+function hasMatchingVehicleCore(target: RelistRecord, candidate: RelistRecord, maxMileageDiffKm: number): boolean {
+  if (candidate.sourceId !== target.sourceId) return false;
+  if (candidate.vehicleKey !== target.vehicleKey) return false;
+  if (candidate.modelYear !== target.modelYear) return false;
+  if (candidate.damageLevel !== target.damageLevel) return false;
+  if (target.mileageKm === null || candidate.mileageKm === null) return false;
+  return Math.abs(candidate.mileageKm - target.mileageKm) <= maxMileageDiffKm;
+}
+
+function fitsRelistTimeWindow(targetRef: Date, candidateRef: Date, lookbackDays: number): boolean {
+  const candidateMs = candidateRef.getTime();
+  if (candidateMs >= targetRef.getTime()) return false;
+  return candidateMs >= relistLookbackCutoff(targetRef, lookbackDays).getTime();
+}
+
+function isSameAuctionEvent(
+  target: RelistRecord,
+  candidate: RelistRecord,
+  targetRef: Date,
+  candidateRef: Date,
+): boolean {
   // Mesmo leilão = dois lotes distintos no mesmo pregão, nunca relistagem.
   if (
     target.auctionExternalId !== null &&
     candidate.auctionExternalId !== null &&
     target.auctionExternalId === candidate.auctionExternalId
   ) {
-    return false;
+    return true;
   }
-
-  if (candidate.sourceId !== target.sourceId) return false;
-  if (candidate.vehicleKey !== target.vehicleKey) return false;
-  if (candidate.modelYear !== target.modelYear) return false;
-  if (candidate.damageLevel !== target.damageLevel) return false;
-
-  // Elegibilidade garante mileageKm > 0 em ambos.
-  if (target.mileageKm === null || candidate.mileageKm === null) return false;
-  if (Math.abs(candidate.mileageKm - target.mileageKm) > maxMileageDiffKm) return false;
-
-  const targetRef = relistReferenceDate(target);
-  const candidateRef = relistReferenceDate(candidate);
-  if (candidateRef.getTime() >= targetRef.getTime()) return false;
-  if (candidateRef.getTime() < relistLookbackCutoff(targetRef, lookbackDays).getTime()) return false;
-
   // Sem `auctionExternalId` em algum lado, rejeita mesmo nome de pregão em datas quase simultâneas (≤ 2 dias).
-  if (target.auctionExternalId === null || candidate.auctionExternalId === null) {
-    const targetAuction = normalizedText(target.auctionName);
-    const candidateAuction = normalizedText(candidate.auctionName);
-    if (
-      targetAuction !== null &&
-      candidateAuction !== null &&
-      targetAuction === candidateAuction &&
-      targetRef.getTime() - candidateRef.getTime() <= 2 * DAY_MS
-    ) {
-      return false;
-    }
-  }
+  if (target.auctionExternalId !== null && candidate.auctionExternalId !== null) return false;
+  const targetAuction = normalizedText(target.auctionName);
+  const candidateAuction = normalizedText(candidate.auctionName);
+  return (
+    targetAuction !== null &&
+    candidateAuction !== null &&
+    targetAuction === candidateAuction &&
+    targetRef.getTime() - candidateRef.getTime() <= 2 * DAY_MS
+  );
+}
 
-  // Bloqueia lotes simultâneos: se o candidato ainda não havia encerrado quando o alvo surgiu, são dois veículos
-  // coexistindo (exceção: `withdrawn` pode ser retirado antes do `endsAt` original e republicado em seguida).
+function isSimultaneousListing(target: RelistRecord, candidate: RelistRecord): boolean {
+  // Se o candidato ainda não havia encerrado quando o alvo surgiu, são dois veículos coexistindo (exceção: `withdrawn`
+  // pode ser retirado antes do `endsAt` original e republicado em seguida).
   if (candidate.status === "open") {
-    if (candidate.endsAt === null || candidate.endsAt.getTime() >= target.firstSeenAt.getTime()) {
-      return false;
-    }
-  } else if (candidate.status !== "withdrawn") {
-    if (candidate.endsAt !== null && candidate.endsAt.getTime() >= target.firstSeenAt.getTime()) {
-      return false;
-    }
+    return candidate.endsAt === null || candidate.endsAt.getTime() >= target.firstSeenAt.getTime();
   }
-
-  if (!matchesLocation(target, candidate)) return false;
-  if (hasConflictingAttribute(target, candidate)) return false;
-
-  return true;
+  if (candidate.status === "withdrawn") return false;
+  return candidate.endsAt !== null && candidate.endsAt.getTime() >= target.firstSeenAt.getTime();
 }
 
 /** Traduz o status e os lances de uma aparição anterior para o desfecho exibido no bloco "Já apareceu antes". */
