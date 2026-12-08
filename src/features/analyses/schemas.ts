@@ -87,6 +87,23 @@ export function toAnalysisInputs(form: AnalysisForm): AnalysisInputs {
     debtsCost: form.debtsCost ?? null,
     sellingCost: form.sellingCost ?? null,
     taxCost: form.taxCost ?? null,
+    ...toRateAndMarginInputs(form),
+  };
+}
+
+function toRateAndMarginInputs(
+  form: AnalysisForm,
+): Pick<
+  AnalysisInputs,
+  | "commissionMode"
+  | "commissionFixed"
+  | "commissionRateBps"
+  | "riskReserve"
+  | "riskReserveRateBps"
+  | "desiredMargin"
+  | "desiredMarginRateBps"
+> {
+  return {
     commissionMode: form.commissionMode ?? null,
     commissionFixed: form.commissionMode === "fixed" ? (form.commissionFixed ?? null) : null,
     commissionRateBps: form.commissionMode === "percentage" ? (form.commissionRate ?? null) : null,
