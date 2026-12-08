@@ -57,7 +57,8 @@ test("tirar uma venda da conta grava na URL e dá para voltar", async ({ page })
 
 test("abrir pelo lote usa o lote como alvo", async ({ page }) => {
   await page.goto("/mercado");
-  const lot = page.getByRole("region", { name: "Seus lotes" }).getByRole("link").first();
+  // Só os atalhos de lote (href com `lote=`): com mais lotes que o limite mostrado, "Ver todos" vem antes na região.
+  const lot = page.getByRole("region", { name: "Seus lotes" }).locator('a[href*="lote="]').first();
   test.skip((await lot.count()) === 0, "Usuário sem lotes.");
   await lot.click();
   await expect(page).toHaveURL(/[?&]lote=[0-9a-f-]{36}/);
