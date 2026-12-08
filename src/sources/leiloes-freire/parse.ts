@@ -228,32 +228,49 @@ function sellerOf(title: string | null): string | null {
  * Sem nada disso, só a UF do título, ou nada (nunca adivinhado).
  */
 export function placeOf(title: string | null, place: string | null): ListingInput["location"] {
-  const location = (city: string | null, state: string | null): ListingInput["location"] => ({
-    yardName: place,
-    city: city === null ? null : nonEmpty(city),
-    state,
-    address: null,
-  });
   const name = (title ?? "").toUpperCase();
-  const cityHall =
-    /PREFEITURA\s+(?:M\.|MUNICIPAL)\s+(?:D[AEO]S?\s+)?(.+?)\s*[-–]\s*([A-Z]{2})\b/.exec(name) ??
-    /PREFEITURA\s+(?:M\.|MUNICIPAL)\s+(?:D[AEO]S?\s+)?(.+?)\s+([A-Z]{2})\s*(?:\(|$)/.exec(name);
-  const cityHallState = cityHall?.[2] ? stateCode(cityHall[2]) : null;
-  if (cityHall?.[1] && cityHallState) return location(cityHall[1], cityHallState);
-
-  const detran = /DETRAN\s*\/\s*([A-Z]{2})\b.*\(([^)]+)\)/.exec(name);
-  const detranState = detran?.[1] ? stateCode(detran[1]) : null;
-  if (detran?.[2] && detranState) return location(detran[2], detranState);
-
   const tail = (place ?? "").split(/\s+-\s+/).at(-1) ?? "";
   const placed = /^([\p{L} .'´]+?)\s*\/\s*([A-Za-z]{2})$/u.exec(tail.trim());
-  const placedState = placed?.[2] ? stateCode(placed[2]) : null;
-  if (placed?.[1] && placedState && !/^(GARAGEM|P[AÁ]TIO|EST[AÁ]DIO|PR[EÉ]DIO|SEDE)\b/i.test(placed[1])) {
-    return location(placed[1].replace(/^ZONA RURAL\s+(?:DE\s+)?/i, ""), placedState);
+  const resolved =
+    cityHallLocation(name) ?? detranLocation(name) ?? placedLocation(placed) ?? fallbackStateLocation(name, placed);
+
+  return {
+    yardName: place,
+    city: resolved.city === null ? null : nonEmpty(resolved.city),
+    state: resolved.state,
+    address: null,
+  };
+}
+
+function cityHallLocation(name: string): { city: string | null; state: string | null } | null {
+  const match =
+    /PREFEITURA\s+(?:M\.|MUNICIPAL)\s+(?:D[AEO]S?\s+)?(.+?)\s*[-–]\s*([A-Z]{2})\b/.exec(name) ??
+    /PREFEITURA\s+(?:M\.|MUNICIPAL)\s+(?:D[AEO]S?\s+)?(.+?)\s+([A-Z]{2})\s*(?:\(|$)/.exec(name);
+  const state = match?.[2] ? stateCode(match[2]) : null;
+  return match?.[1] && state ? { city: match[1], state } : null;
+}
+
+function detranLocation(name: string): { city: string | null; state: string | null } | null {
+  const match = /DETRAN\s*\/\s*([A-Z]{2})\b.*\(([^)]+)\)/.exec(name);
+  const state = match?.[1] ? stateCode(match[1]) : null;
+  return match?.[2] && state ? { city: match[2], state } : null;
+}
+
+function placedLocation(placed: RegExpExecArray | null): { city: string | null; state: string | null } | null {
+  const state = placed?.[2] ? stateCode(placed[2]) : null;
+  if (!placed?.[1] || !state || /^(GARAGEM|P[AÁ]TIO|EST[AÁ]DIO|PR[EÉ]DIO|SEDE)\b/i.test(placed[1])) {
+    return null;
   }
+  return { city: placed[1].replace(/^ZONA RURAL\s+(?:DE\s+)?/i, ""), state };
+}
+
+function fallbackStateLocation(
+  name: string,
+  placed: RegExpExecArray | null,
+): { city: string | null; state: string | null } {
   const titleState = /[-–]\s*([A-Z]{2})\b/.exec(name)?.[1] ?? /\/([A-Z]{2})\b/.exec(name)?.[1];
   const state = (titleState ? stateCode(titleState) : null) ?? (placed?.[2] ? stateCode(placed[2]) : null);
-  return location(null, state);
+  return { city: null, state };
 }
 
 export type FreireVehicle = {
