@@ -108,20 +108,17 @@ function ResultForm({
     return next;
   }, idleState);
 
-  const { current, prefill } = context;
-  const initialOutcome = LOT_OUTCOMES.find((item) => item === fieldValue(state, "outcome"));
-  const [outcome, setOutcome] = useState<LotOutcome>(initialOutcome ?? current?.outcome ?? prefill?.outcome ?? "sold");
-  const [personal, setPersonal] = useState<PersonalOutcome>(current?.personalOutcome ?? "observed");
-  const [analysisId, setAnalysisId] = useState(current?.analysis?.id ?? context.suggestedAnalysisId ?? "none");
+  const initial = resolveInitialResult(context, state);
+  const [outcome, setOutcome] = useState<LotOutcome>(initial.outcome);
+  const [personal, setPersonal] = useState<PersonalOutcome>(initial.personalOutcome);
+  const [analysisId, setAnalysisId] = useState(initial.analysisId);
 
-  const eventAt = current ? current.eventAt : (prefill?.eventAt ?? null);
   const today = toZonedDateInput(new Date());
-  const finalBid = current ? current.finalBid : (prefill?.finalBid ?? context.lot.currentBid);
   const isSold = outcome === "sold";
 
   return (
     <form action={formAction} className="grid gap-5" noValidate>
-      <input type="hidden" name="baseRevision" value={current?.revision ?? 0} />
+      <input type="hidden" name="baseRevision" value={context.current?.revision ?? 0} />
       <input type="hidden" name="analysisId" value={analysisId} />
 
       {state.status === "error" && !state.fieldErrors ? (
@@ -129,15 +126,7 @@ function ResultForm({
           <AlertDescription>{state.message}</AlertDescription>
         </Alert>
       ) : null}
-      {prefill ? (
-        <Alert variant={prefill.outcome ? "info" : "warning"}>
-          <AlertDescription>
-            {prefill.outcome
-              ? "Preenchido com o desfecho do site do leilão. Confira e salve."
-              : "O site não confirmou o desfecho. O último lance coletado já está preenchido."}
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      {context.prefill ? <PrefillAlert outcome={context.prefill.outcome} /> : null}
 
       <SegmentedControl
         name="outcome"
@@ -156,7 +145,7 @@ function ResultForm({
             name="finalBid"
             label="Preço final"
             autoFocus
-            defaultValue={fieldValue(state, "finalBid") ?? centsToInput(finalBid)}
+            defaultValue={fieldValue(state, "finalBid") ?? centsToInput(initial.finalBid)}
             error={fieldError(state, "finalBid")}
           />
         ) : null}
@@ -165,7 +154,7 @@ function ResultForm({
           type="date"
           label="Data"
           max={today}
-          defaultValue={fieldValue(state, "eventDate") ?? (eventAt ? toZonedDateInput(eventAt) : today)}
+          defaultValue={fieldValue(state, "eventDate") ?? (initial.eventAt ? toZonedDateInput(initial.eventAt) : today)}
           error={fieldError(state, "eventDate")}
         />
       </div>
@@ -188,7 +177,7 @@ function ResultForm({
         ) : null}
       </div>
 
-      {current ? (
+      {context.current ? (
         <Input
           name="correctionReason"
           label="Motivo da correção (opcional)"
@@ -199,32 +188,12 @@ function ResultForm({
       ) : null}
 
       {context.fixedAnalyses.length > 0 ? (
-        <details className="group" open={Boolean(fieldError(state, "analysisId"))}>
-          <summary className="cursor-pointer text-caption text-muted hover:text-foreground">
-            Comparar com a análise{" "}
-            {analysisId === "none"
-              ? "(nenhuma)"
-              : `v${context.fixedAnalyses.find((item) => item.id === analysisId)?.version ?? ""}`}
-          </summary>
-          <SelectField
-            className="mt-3"
-            label="Análise vinculada"
-            value={analysisId}
-            onValueChange={setAnalysisId}
-            options={[
-              { value: "none", label: "Nenhuma" },
-              ...context.fixedAnalyses.map((analysis) => ({
-                value: analysis.id,
-                label: `v${analysis.version} · ${formatDate(analysis.fixedAt)} · ${
-                  analysis.isViable && analysis.maxBid !== null
-                    ? `limite ${formatBRL(analysis.maxBid)}`
-                    : "sem lance viável"
-                }${analysis.knownResultAtCreation ? " · retrospectiva" : ""}`,
-              })),
-            ]}
-            error={fieldError(state, "analysisId")}
-          />
-        </details>
+        <LinkedAnalysisField
+          analyses={context.fixedAnalyses}
+          analysisId={analysisId}
+          onChange={setAnalysisId}
+          error={fieldError(state, "analysisId")}
+        />
       ) : null}
 
       <DialogFooter>
@@ -232,9 +201,72 @@ function ResultForm({
           <Button variant="secondary">Cancelar</Button>
         </DialogClose>
         <Button type="submit" loading={pending} loadingLabel="Salvando…">
-          {current ? "Salvar correção" : "Registrar"}
+          {context.current ? "Salvar correção" : "Registrar"}
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+function resolveInitialResult(context: LotResultContext, state: ActionState) {
+  const { current, prefill } = context;
+  const formOutcome = LOT_OUTCOMES.find((item) => item === fieldValue(state, "outcome"));
+  return {
+    outcome: formOutcome ?? current?.outcome ?? prefill?.outcome ?? "sold",
+    personalOutcome: current?.personalOutcome ?? ("observed" as const),
+    analysisId: current?.analysis?.id ?? context.suggestedAnalysisId ?? "none",
+    eventAt: current ? current.eventAt : (prefill?.eventAt ?? null),
+    finalBid: current ? current.finalBid : (prefill?.finalBid ?? context.lot.currentBid),
+  };
+}
+
+function PrefillAlert({ outcome }: { outcome: NonNullable<LotResultContext["prefill"]>["outcome"] }) {
+  return (
+    <Alert variant={outcome ? "info" : "warning"}>
+      <AlertDescription>
+        {outcome
+          ? "Preenchido com o desfecho do site do leilão. Confira e salve."
+          : "O site não confirmou o desfecho. O último lance coletado já está preenchido."}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function formatAnalysisOption(analysis: LotResultContext["fixedAnalyses"][number]): string {
+  const limitText =
+    analysis.isViable && analysis.maxBid !== null ? `limite ${formatBRL(analysis.maxBid)}` : "sem lance viável";
+  const retroText = analysis.knownResultAtCreation ? " · retrospectiva" : "";
+  return `v${analysis.version} · ${formatDate(analysis.fixedAt)} · ${limitText}${retroText}`;
+}
+
+function LinkedAnalysisField({
+  analyses,
+  analysisId,
+  onChange,
+  error,
+}: {
+  analyses: LotResultContext["fixedAnalyses"];
+  analysisId: string;
+  onChange: (value: string) => void;
+  error: string | undefined;
+}) {
+  const selectedVersion = analyses.find((item) => item.id === analysisId)?.version ?? "";
+  return (
+    <details className="group" open={Boolean(error)}>
+      <summary className="cursor-pointer text-caption text-muted hover:text-foreground">
+        Comparar com a análise {analysisId === "none" ? "(nenhuma)" : `v${selectedVersion}`}
+      </summary>
+      <SelectField
+        className="mt-3"
+        label="Análise vinculada"
+        value={analysisId}
+        onValueChange={onChange}
+        options={[
+          { value: "none", label: "Nenhuma" },
+          ...analyses.map((analysis) => ({ value: analysis.id, label: formatAnalysisOption(analysis) })),
+        ]}
+        error={error}
+      />
+    </details>
   );
 }
