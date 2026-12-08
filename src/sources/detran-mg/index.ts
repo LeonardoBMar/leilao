@@ -14,6 +14,7 @@ import {
   detranListingUrl,
   detranLiveUrl,
   detranLotUrl,
+  type DetranPage,
   type DetranRaw,
   parseDetranAuctionPage,
   parseDetranExternalId,
@@ -66,35 +67,27 @@ export const detranMgSource: SourceAdapter = {
     if (!id) return { ok: false, gone: false, error: `id fora do formato leilão-lote (${externalId})` };
     const previous = readStored(stored, id.lotId);
 
-    const home = await homeOf(http);
-    if (!home.ok) return { ok: false, gone: false, error: home.error };
-    const ref = home.value.get(id.auctionId);
-    const list = ref ? await listOf(http, ref) : ({ ok: true, value: null } as const);
-    if (!list.ok) return { ok: false, gone: false, error: list.error };
+    const context = await resolveAuctionContext(http, id.auctionId, id.lotId, previous);
+    if (!context.ok) return { ok: false, gone: false, error: context.error };
+    const { auction, card, closesAt: homeClosesAt, neighborIds } = context.value;
 
-    const card = list.value?.cards.get(id.lotId) ?? previous?.card ?? null;
-    const auction = list.value?.auction ??
-      previous?.auction ?? { id: id.auctionId, number: null, city: null, yard: null };
-
-    const live = await liveOf(http, id.lotId, list.value ? [...list.value.cards.keys()] : []);
+    const live = await liveOf(http, id.lotId, neighborIds);
     if (!live.ok) return { ok: false, gone: false, error: live.error };
     // O site não conhece o lote: não há o que ler.
     if (live.value === null) return { ok: false, gone: true, error: "lote ausente na consulta de situação" };
 
-    // A ficha e as fotos não mudam; depois do fim o site as tira do ar. Lidas uma vez só.
-    let page = previous?.page ?? null;
-    if (page === null) {
-      const response = await http.get(detranLotUrl(id.lotId));
-      if (!response.ok) {
-        return { ok: false, gone: response.status === 404 || response.status === 410, error: response.error };
-      }
-      page = parseDetranLotPage(response.text);
-      if (page === null) return { ok: false, gone: true, error: "página do lote fora do ar" };
-    }
+    const page = await loadLotPage(http, id.lotId, previous?.page ?? null);
+    if (!page.ok) return page;
 
     const snapshot = snapshotLive(live.value, previous?.live ?? null, now);
-    const closesAt = detranClosesAt(ref?.closesAt, previous?.auction.closesAt, snapshot, now);
-    const raw: DetranRaw = { lotId: id.lotId, auction: { ...auction, closesAt }, card, page, live: snapshot };
+    const closesAt = detranClosesAt(homeClosesAt, previous?.auction.closesAt, snapshot, now);
+    const raw: DetranRaw = {
+      lotId: id.lotId,
+      auction: { ...auction, closesAt },
+      card,
+      page: page.value,
+      live: snapshot,
+    };
     return { ok: true, value: buildDetranListing(raw, now) };
   },
   detailsFromRaw: detranDetailsFromRaw,
@@ -203,4 +196,49 @@ async function liveOf(
 function readStored(stored: unknown, lotId: string): DetranRaw | null {
   const raw = readDetranRaw(stored);
   return raw?.lotId === lotId ? raw : null;
+}
+
+type AuctionContext = {
+  auction: DetranAuction;
+  card: DetranCard | null;
+  closesAt: string | null | undefined;
+  neighborIds: string[];
+};
+
+async function resolveAuctionContext(
+  http: SourceHttp,
+  auctionId: string,
+  lotId: string,
+  previous: DetranRaw | null,
+): Promise<Outcome<AuctionContext>> {
+  const home = await homeOf(http);
+  if (!home.ok) return home;
+  const ref = home.value.get(auctionId);
+  const list = ref ? await listOf(http, ref) : ({ ok: true, value: null } as const);
+  if (!list.ok) return list;
+
+  return {
+    ok: true,
+    value: {
+      card: list.value?.cards.get(lotId) ?? previous?.card ?? null,
+      auction: list.value?.auction ?? previous?.auction ?? { id: auctionId, number: null, city: null, yard: null },
+      closesAt: ref?.closesAt,
+      neighborIds: list.value ? [...list.value.cards.keys()] : [],
+    },
+  };
+}
+
+async function loadLotPage(
+  http: SourceHttp,
+  lotId: string,
+  storedPage: DetranPage | null,
+): Promise<{ ok: true; value: DetranPage } | { ok: false; gone: boolean; error: string }> {
+  // A ficha e as fotos não mudam; depois do fim o site as tira do ar. Lidas uma vez só.
+  if (storedPage !== null) return { ok: true, value: storedPage };
+  const response = await http.get(detranLotUrl(lotId));
+  if (!response.ok) {
+    return { ok: false, gone: response.status === 404 || response.status === 410, error: response.error };
+  }
+  const page = parseDetranLotPage(response.text);
+  return page === null ? { ok: false, gone: true, error: "página do lote fora do ar" } : { ok: true, value: page };
 }
