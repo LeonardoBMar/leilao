@@ -88,24 +88,25 @@ export function versionTokens(words: readonly string[]): string[] {
     .filter((token) => token !== "");
 }
 
+const WORD_EXPANDERS: readonly [RegExp, (match: RegExpExecArray) => string[]][] = [
+  [/^(?:1000I?|MIL)$/, () => ["1.0"]],
+  // Válvulas seguidas de carroceria ("16VH" = 16V Hatch, "16VS" = 16V Sedan) não são cilindrada 1.6.
+  [/^(8|12|16|20|24)V([A-Z]+)$/, ([, valves = "", suffix = ""]) => [`${valves}V`, suffix]],
+  // Cilindrada colada nas válvulas: "1016V" é 1.0 16V, "148V" é 1.4 8V.
+  [/^(1\d|20)(8|12|16|20|24)V$/, ([, disp = "", valves = ""]) => [displacement(disp), `${valves}V`]],
+  [/^(1\d|20)$/, ([, disp = ""]) => [displacement(disp)]],
+  [/^(\d\.\d)([A-Z]+)$/, ([, disp = "", suffix = ""]) => [disp, suffix]],
+  // Exige 2+ letras ("16SE", "10MT") ou "L" ("20L"): códigos Detran de uma letra ("13P", "13F") não são motor 1.3.
+  [/^(1\d|20)([A-Z]{2,}|L)$/, ([, disp = "", suffix = ""]) => [displacement(disp), suffix]],
+  [/^([A-Z]{2,})(1\d|20)$/, ([, prefix = "", disp = ""]) => [prefix, displacement(disp)]],
+];
+
 function expandWord(word: string): string[] {
   if (/^\d\.\d$/.test(word) || /^\d{1,2}V$/.test(word)) return [word];
-  if (/^(1000I?|MIL)$/.test(word)) return ["1.0"];
-  // Válvulas seguidas de carroceria ("16VH" = 16V Hatch, "16VS" = 16V Sedan) não são cilindrada 1.6.
-  const valvesSuffix = /^(8|12|16|20|24)V([A-Z]+)$/.exec(word);
-  if (valvesSuffix?.[1] && valvesSuffix[2]) return [`${valvesSuffix[1]}V`, valvesSuffix[2]];
-  // Cilindrada colada nas válvulas: "1016V" é 1.0 16V, "148V" é 1.4 8V.
-  const withValves = /^(1\d|20)(8|12|16|20|24)V$/.exec(word);
-  if (withValves?.[1] && withValves[2]) return [displacement(withValves[1]), `${withValves[2]}V`];
-  const bare = /^(1\d|20)$/.exec(word);
-  if (bare?.[1]) return [displacement(bare[1])];
-  const dotted = /^(\d\.\d)([A-Z]+)$/.exec(word);
-  if (dotted?.[1] && dotted[2]) return [dotted[1], dotted[2]];
-  // Exige 2+ letras ("16SE", "10MT") ou "L" ("20L"): códigos Detran de uma letra ("13P", "13F") não são motor 1.3.
-  const leading = /^(1\d|20)([A-Z]{2,}|L)$/.exec(word);
-  if (leading?.[1] && leading[2]) return [displacement(leading[1]), leading[2]];
-  const trailing = /^([A-Z]{2,})(1\d|20)$/.exec(word);
-  if (trailing?.[1] && trailing[2]) return [trailing[1], displacement(trailing[2])];
+  for (const [pattern, expand] of WORD_EXPANDERS) {
+    const match = pattern.exec(word);
+    if (match) return expand(match);
+  }
   return [word];
 }
 
