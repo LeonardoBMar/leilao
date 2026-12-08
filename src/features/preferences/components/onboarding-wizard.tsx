@@ -151,54 +151,14 @@ export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
           </div>
         </div>
 
-        {/* Passo 2: Perfil operacional */}
-        <div className={cn("grid gap-4", step !== 2 && "hidden")}>
-          <div className="flex items-center gap-2 text-label font-semibold text-foreground">
-            <SlidersHorizontal aria-hidden="true" className="size-4 text-muted" />
-            2. Como você opera em leilões?
-          </div>
-          <div className="grid gap-2.5 sm:grid-cols-3">
-            {PROFILE_OPTIONS.map((option) => {
-              const active = profile === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setProfile(option.value)}
-                  className={cn(
-                    "grid content-start gap-1 rounded-md border p-3 text-left transition-colors",
-                    active
-                      ? "border-primary bg-surface ring-1 ring-primary"
-                      : "border-border bg-surface hover:bg-surface-subtle",
-                  )}
-                >
-                  <span className="text-label font-semibold text-foreground">{option.title}</span>
-                  <span className="text-caption text-muted">{option.description}</span>
-                  <span className="mt-1 font-mono text-caption text-foreground-secondary">{option.marginHint}</span>
-                </button>
-              );
-            })}
-          </div>
-          <Field className="max-w-xs">
-            <FieldLabel htmlFor="onboarding-margin">Margem desejada personalizada (opcional, %)</FieldLabel>
-            <Input
-              id="onboarding-margin"
-              name="desiredMarginPercent"
-              type="text"
-              inputMode="decimal"
-              placeholder="Deixe vazio para usar o padrão do perfil"
-              value={marginText}
-              onChange={(event) => setMarginText(event.target.value)}
-              aria-invalid={marginError ? true : undefined}
-              aria-describedby={marginError ? "onboarding-margin-error" : undefined}
-            />
-            {marginError ? <FieldError id="onboarding-margin-error">{marginError}</FieldError> : null}
-            <FieldDescription>
-              Você pode detalhar guincho, documentação e descontos depois em Preferências.
-            </FieldDescription>
-          </Field>
-        </div>
+        <OnboardingProfileStep
+          visible={step === 2}
+          profile={profile}
+          onSelectProfile={setProfile}
+          marginText={marginText}
+          onMarginChange={setMarginText}
+          marginError={marginError}
+        />
 
         {/* Passo 3: Criar 1º monitor ou ir ao painel */}
         <div className={cn("grid gap-3", step !== 3 && "hidden")}>
@@ -218,50 +178,123 @@ export function OnboardingWizard({ initial }: { initial: RawUserPreferences }) {
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
-          {step > 1 ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={isSubmitting}
-              onClick={() => setStep(step === 3 ? 2 : 1)}
-            >
-              <ArrowLeft aria-hidden="true" className="size-3.5" />
-              Voltar
-            </Button>
-          ) : (
-            <span />
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            {step < 3 ? (
-              <Button type="button" size="sm" onClick={() => setStep(step === 1 ? 2 : 3)}>
-                Continuar
-                <ArrowRight aria-hidden="true" className="size-3.5" />
-              </Button>
-            ) : (
-              <>
-                <Button
-                  type="submit"
-                  name="intent"
-                  value="finish"
-                  variant="secondary"
-                  size="sm"
-                  disabled={isSubmitting}
-                >
-                  <Check aria-hidden="true" className="size-3.5" />
-                  {isSubmitting ? "Salvando…" : "Salvar e ir ao painel"}
-                </Button>
-                <Button type="submit" name="intent" value="create_watch" size="sm" disabled={isSubmitting}>
-                  <Radar aria-hidden="true" className="size-3.5" />
-                  {isSubmitting ? "Salvando…" : "Salvar e criar 1º monitor"}
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
+        <OnboardingFooter step={step} isSubmitting={isSubmitting} onStepChange={setStep} />
       </form>
     </Card>
+  );
+}
+
+function OnboardingProfileStep({
+  visible,
+  profile,
+  onSelectProfile,
+  marginText,
+  onMarginChange,
+  marginError,
+}: {
+  visible: boolean;
+  profile: BuyerProfile;
+  onSelectProfile: (profile: BuyerProfile) => void;
+  marginText: string;
+  onMarginChange: (next: string) => void;
+  marginError: string | undefined;
+}) {
+  return (
+    <div className={cn("grid gap-4", !visible && "hidden")}>
+      <div className="flex items-center gap-2 text-label font-semibold text-foreground">
+        <SlidersHorizontal aria-hidden="true" className="size-4 text-muted" />
+        2. Como você opera em leilões?
+      </div>
+      <div className="grid gap-2.5 sm:grid-cols-3">
+        {PROFILE_OPTIONS.map((option) => {
+          const active = profile === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelectProfile(option.value)}
+              className={cn(
+                "grid content-start gap-1 rounded-md border p-3 text-left transition-colors",
+                active
+                  ? "border-primary bg-surface ring-1 ring-primary"
+                  : "border-border bg-surface hover:bg-surface-subtle",
+              )}
+            >
+              <span className="text-label font-semibold text-foreground">{option.title}</span>
+              <span className="text-caption text-muted">{option.description}</span>
+              <span className="mt-1 font-mono text-caption text-foreground-secondary">{option.marginHint}</span>
+            </button>
+          );
+        })}
+      </div>
+      <Field className="max-w-xs">
+        <FieldLabel htmlFor="onboarding-margin">Margem desejada personalizada (opcional, %)</FieldLabel>
+        <Input
+          id="onboarding-margin"
+          name="desiredMarginPercent"
+          type="text"
+          inputMode="decimal"
+          placeholder="Deixe vazio para usar o padrão do perfil"
+          value={marginText}
+          onChange={(event) => onMarginChange(event.target.value)}
+          aria-invalid={marginError ? true : undefined}
+          aria-describedby={marginError ? "onboarding-margin-error" : undefined}
+        />
+        {marginError ? <FieldError id="onboarding-margin-error">{marginError}</FieldError> : null}
+        <FieldDescription>
+          Você pode detalhar guincho, documentação e descontos depois em Preferências.
+        </FieldDescription>
+      </Field>
+    </div>
+  );
+}
+
+function OnboardingFooter({
+  step,
+  isSubmitting,
+  onStepChange,
+}: {
+  step: WizardStep;
+  isSubmitting: boolean;
+  onStepChange: (step: WizardStep) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+      {step > 1 ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={isSubmitting}
+          onClick={() => onStepChange(step === 3 ? 2 : 1)}
+        >
+          <ArrowLeft aria-hidden="true" className="size-3.5" />
+          Voltar
+        </Button>
+      ) : (
+        <span />
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {step < 3 ? (
+          <Button type="button" size="sm" onClick={() => onStepChange(step === 1 ? 2 : 3)}>
+            Continuar
+            <ArrowRight aria-hidden="true" className="size-3.5" />
+          </Button>
+        ) : (
+          <>
+            <Button type="submit" name="intent" value="finish" variant="secondary" size="sm" disabled={isSubmitting}>
+              <Check aria-hidden="true" className="size-3.5" />
+              {isSubmitting ? "Salvando…" : "Salvar e ir ao painel"}
+            </Button>
+            <Button type="submit" name="intent" value="create_watch" size="sm" disabled={isSubmitting}>
+              <Radar aria-hidden="true" className="size-3.5" />
+              {isSubmitting ? "Salvando…" : "Salvar e criar 1º monitor"}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
