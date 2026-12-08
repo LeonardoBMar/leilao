@@ -283,7 +283,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["src/app/**/*.ts", "src/lib/**/*.ts", "src/server/**/*.ts"],
+    files: ["src/app/**/*.ts", "src/lib/**/*.ts", "src/server/**/*.ts", "src/features/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
       complexity: ["error", 20],
