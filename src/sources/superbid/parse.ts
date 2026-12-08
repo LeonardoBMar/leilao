@@ -61,44 +61,80 @@ function rawOf(offer: SuperbidOffer): SuperbidRaw {
     offerId: String(offer.id),
     lotNumber: offer.lotNumber == null ? null : String(offer.lotNumber),
     title: redactVehicleIds(product.shortDesc.replace(/\s+/g, " ").trim()),
-    description: htmlToLines(product.detailedDescription ?? "")
-      .filter((line) => !/^CHASSI\b/.test(plainUpper(line)))
-      .map((line) => redactVehicleIds(line)),
+    description: superbidDescriptionOf(product.detailedDescription),
+    ...superbidProductMeta(product),
+    ...superbidBidState(offer),
+    auction: superbidAuctionOf(auction),
+    endsAt: offer.endDateTime == null ? null : new Date(offer.endDateTime).toISOString(),
+    location: superbidLocationOf(product.location),
+    seller: nonEmpty(offer.seller?.company?.[0]?.fantasyName) ?? nonEmpty(offer.store?.name),
+    commissionPercent: commission ?? null,
+    fees: superbidFeesOf(offer.paymentItems),
+    photos: superbidPhotosOf(product.galleryJson),
+  };
+}
+
+function superbidProductMeta(
+  product: SuperbidOffer["product"],
+): Pick<SuperbidRaw, "brand" | "model" | "categoryId" | "subcategoryId" | "subcategory"> {
+  return {
     brand: nonEmpty(product.brand?.description),
     model: nonEmpty(product.model?.description),
     categoryId: product.subCategory?.category?.id ?? null,
     subcategoryId: product.subCategory?.id ?? null,
     subcategory: nonEmpty(product.subCategory?.description),
+  };
+}
+
+function superbidBidState(
+  offer: SuperbidOffer,
+): Pick<SuperbidRaw, "statusCode" | "removed" | "hasWinner" | "bidCount" | "price" | "initialBid"> {
+  return {
     statusCode: offer.offerStatus.statusCode,
     removed: offer.offerStatus.removed === true,
     hasWinner: Object.keys(offer.winnerBid ?? {}).length > 0,
     bidCount: offer.totalBids ?? 0,
     price: offer.price ?? null,
     initialBid: offer.offerDetail?.initialBidValue ?? null,
-    auction: {
-      id: String(auction.id),
-      name: nonEmpty(auction.desc),
-      opensAt: localToIso(auction.beginDate),
-      endsAt: localToIso(auction.endDate),
-    },
-    endsAt: offer.endDateTime == null ? null : new Date(offer.endDateTime).toISOString(),
-    location: {
-      city: nonEmpty(product.location?.city),
-      state: nonEmpty(product.location?.state),
-      country: nonEmpty(product.location?.country),
-    },
-    seller: nonEmpty(offer.seller?.company?.[0]?.fantasyName) ?? nonEmpty(offer.store?.name),
-    commissionPercent: commission ?? null,
-    fees: (offer.paymentItems ?? []).flatMap((item) =>
-      item.value == null || item.value <= 0
-        ? []
-        : [{ name: nonEmpty(item.mapDescriptionTranslator?.pt_BR), value: item.value }],
-    ),
-    photos: filterOriginUrls(
-      (product.galleryJson ?? []).flatMap((file) => (file.type === "photo" && file.link ? [file.link] : [])),
-      PHOTO_PREFIX,
-    ),
   };
+}
+
+function superbidDescriptionOf(detailedDescription: string | null | undefined): string[] {
+  return htmlToLines(detailedDescription ?? "")
+    .filter((line) => !/^CHASSI\b/.test(plainUpper(line)))
+    .map((line) => redactVehicleIds(line));
+}
+
+function superbidAuctionOf(auction: SuperbidOffer["auction"]): SuperbidRaw["auction"] {
+  return {
+    id: String(auction.id),
+    name: nonEmpty(auction.desc),
+    opensAt: localToIso(auction.beginDate),
+    endsAt: localToIso(auction.endDate),
+  };
+}
+
+function superbidLocationOf(location: SuperbidOffer["product"]["location"]): SuperbidRaw["location"] {
+  return {
+    city: nonEmpty(location?.city),
+    state: nonEmpty(location?.state),
+    country: nonEmpty(location?.country),
+  };
+}
+
+function superbidFeesOf(paymentItems: SuperbidOffer["paymentItems"]): SuperbidRaw["fees"] {
+  return (paymentItems ?? []).flatMap((item) =>
+    item.value == null || item.value <= 0
+      ? []
+      : [{ name: nonEmpty(item.mapDescriptionTranslator?.pt_BR), value: item.value }],
+  );
+}
+
+function superbidPhotosOf(galleryJson: SuperbidOffer["product"]["galleryJson"]): string[] {
+  return filterOriginUrls(
+    (galleryJson ?? []).flatMap((file) => (file.type === "photo" && file.link ? [file.link] : [])),
+    PHOTO_PREFIX,
+  );
 }
 
 /**
