@@ -74,9 +74,6 @@ export function parseLeilaoOnlineLotPage(html: string): LeilaoOnlineLotPage | nu
   const heading = /<h4 class="no-margin-top m-l-15">([^<]*)<\/h4>/.exec(html)?.[1];
   if (!lotId || !auctionId || heading === undefined) return null;
 
-  const statusCode = Number(/id="statusLote" value="(\d+)"/.exec(html)?.[1]);
-  const bidCount = Number(/Lances<br>\s*<strong>(\d+)<\/strong>/.exec(html)?.[1]);
-  const lastBid = plain(/class="lance-atual">\s*R\$\s*([^<]*)</.exec(html)?.[1] ?? "");
   return {
     lotId,
     auctionId,
@@ -84,15 +81,26 @@ export function parseLeilaoOnlineLotPage(html: string): LeilaoOnlineLotPage | nu
     // Placa, chassi e Renavam saem já aqui (título e especificações): nem o `raw` os guarda (D-40).
     title: redactVehicleIds(plain(heading).replace(/^veja o v[ií]deo!+\s*/i, "")),
     specs: specsOf(html),
-    statusCode: Number.isInteger(statusCode) ? statusCode : null,
-    statusText: nonEmpty(plain(/class="status-lote[^"]*">([^<]*)</.exec(html)?.[1] ?? "")),
+    ...lotStatusAndBidsOf(html),
     auctionAt:
       /data-data-pregao="([^"]+)"/.exec(html)?.[1] ?? /id="dataPregao" value="([^"]+)"/.exec(html)?.[1] ?? null,
+    lastBidAt: lastBidAtOf(html),
+    photos: photosOf(html, lotId),
+  };
+}
+
+function lotStatusAndBidsOf(
+  html: string,
+): Pick<LeilaoOnlineLotPage, "statusCode" | "statusText" | "minimumBid" | "lastBid" | "bidCount"> {
+  const statusCode = Number(/id="statusLote" value="(\d+)"/.exec(html)?.[1]);
+  const bidCount = Number(/Lances<br>\s*<strong>(\d+)<\/strong>/.exec(html)?.[1]);
+  const lastBid = plain(/class="lance-atual">\s*R\$\s*([^<]*)</.exec(html)?.[1] ?? "");
+  return {
+    statusCode: Number.isInteger(statusCode) ? statusCode : null,
+    statusText: nonEmpty(plain(/class="status-lote[^"]*">([^<]*)</.exec(html)?.[1] ?? "")),
     minimumBid: /Lance inicial<br>\s*R\$\s*<strong>([\d.,]+)<\/strong>/.exec(html)?.[1] ?? null,
     lastBid: /\d/.test(lastBid) ? lastBid : null,
     bidCount: Number.isInteger(bidCount) ? bidCount : null,
-    lastBidAt: lastBidAtOf(html),
-    photos: photosOf(html, lotId),
   };
 }
 
