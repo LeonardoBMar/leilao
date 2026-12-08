@@ -114,12 +114,12 @@ export function UniversalImportForm() {
 }
 
 function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
-  const { parsed, suggestedLotNumber, fipe, market } = preview;
+  const { parsed, fipe, market } = preview;
   const [damageLevel, setDamageLevel] = useState<string>(parsed.damageLevel ?? "");
   const [confirmState, confirmAction, confirmPending] = useActionState(confirmImportAction, idleState);
   const badge = CONFIDENCE_LABELS[parsed.confidence];
-
-  const defaultLotNumber = suggestedLotNumber;
+  const defaults = buildImportDefaults(preview);
+  const defaultVal = (field: keyof typeof defaults) => fieldValue(confirmState, field) ?? defaults[field];
 
   return (
     <Section className="grid gap-5 border-t border-border pt-7">
@@ -131,35 +131,7 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
         </div>
       </SectionHeader>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <Card variant="metric" className="grid gap-1 p-4">
-          <p className="text-caption text-muted">Tabela FIPE casada no banco</p>
-          <p className="text-heading-3 font-semibold text-foreground tabular-nums">
-            {fipe ? <Money value={fipe.value} /> : "Não encontrada automaticamente"}
-          </p>
-          <p className="text-caption text-muted">
-            {fipe
-              ? `${fipe.label} (${fipe.origin === "fipe_version" ? "versão exata" : "família aproximada"})`
-              : "Você pode preencher a FIPE manualmente abaixo ou no rascunho."}
-          </p>
-        </Card>
-
-        <Card variant="metric" className="grid gap-1 p-4">
-          <p className="text-caption text-muted">Faixa histórica no Mercado</p>
-          <p className="text-heading-3 font-semibold text-foreground tabular-nums">
-            {market && (market.kind === "comparables" || market.kind === "market_ratio")
-              ? `${formatCompactBRL(market.low)} a ${formatCompactBRL(market.high)}`
-              : "Sem base suficiente"}
-          </p>
-          <p className="text-caption text-muted tabular-nums">
-            {market && market.kind === "comparables"
-              ? `Mediana ${formatCompactBRL(market.median)} em ${market.n} vendas comparáveis`
-              : market && market.kind === "market_ratio"
-                ? `Mediana ${formatCompactBRL(market.median)} pela proporção da categoria (${market.n} vendas)`
-                : "O rascunho nascerá com suas premissas padrão."}
-          </p>
-        </Card>
-      </div>
+      <ImportReferenceCards fipe={fipe} market={market} />
 
       <form action={confirmAction} noValidate className="grid gap-5 rounded-lg border border-border bg-surface p-5">
         {confirmState.status === "error" && !confirmState.fieldErrors ? (
@@ -178,43 +150,41 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
             name="auctioneer"
             label="Leiloeiro"
             required
-            defaultValue={fieldValue(confirmState, "auctioneer") ?? parsed.auctioneer}
+            defaultValue={defaultVal("auctioneer")}
             error={fieldError(confirmState, "auctioneer")}
           />
           <Input
             name="auctionName"
             label="Nome do leilão"
             required
-            defaultValue={
-              fieldValue(confirmState, "auctionName") ?? parsed.auctionName ?? `${parsed.auctioneer} (importado)`
-            }
+            defaultValue={defaultVal("auctionName")}
             error={fieldError(confirmState, "auctionName")}
           />
           <Input
             name="lotNumber"
             label="Número do lote"
             required
-            defaultValue={fieldValue(confirmState, "lotNumber") ?? defaultLotNumber}
+            defaultValue={defaultVal("lotNumber")}
             error={fieldError(confirmState, "lotNumber")}
           />
           <Input
             name="brand"
             label="Marca"
             required
-            defaultValue={fieldValue(confirmState, "brand") ?? parsed.brand ?? ""}
+            defaultValue={defaultVal("brand")}
             error={fieldError(confirmState, "brand")}
           />
           <Input
             name="model"
             label="Modelo"
             required
-            defaultValue={fieldValue(confirmState, "model") ?? parsed.model ?? ""}
+            defaultValue={defaultVal("model")}
             error={fieldError(confirmState, "model")}
           />
           <Input
             name="vehicleVersion"
             label="Versão"
-            defaultValue={fieldValue(confirmState, "vehicleVersion") ?? parsed.vehicleVersion ?? ""}
+            defaultValue={defaultVal("vehicleVersion")}
             error={fieldError(confirmState, "vehicleVersion")}
           />
           <Input
@@ -222,7 +192,7 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
             label="Ano fabricação"
             type="number"
             className="tabular-nums"
-            defaultValue={fieldValue(confirmState, "manufactureYear") ?? parsed.manufactureYear?.toString() ?? ""}
+            defaultValue={defaultVal("manufactureYear")}
             error={fieldError(confirmState, "manufactureYear")}
           />
           <Input
@@ -231,7 +201,7 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
             type="number"
             required
             className="tabular-nums"
-            defaultValue={fieldValue(confirmState, "modelYear") ?? parsed.modelYear?.toString() ?? ""}
+            defaultValue={defaultVal("modelYear")}
             error={fieldError(confirmState, "modelYear")}
           />
           <Input
@@ -239,7 +209,7 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
             label="Quilometragem (km)"
             type="number"
             className="tabular-nums"
-            defaultValue={fieldValue(confirmState, "mileageKm") ?? parsed.mileageKm?.toString() ?? ""}
+            defaultValue={defaultVal("mileageKm")}
             error={fieldError(confirmState, "mileageKm")}
           />
           <SelectField
@@ -255,16 +225,13 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
           <CurrencyInput
             name="currentBid"
             label="Lance atual"
-            defaultValue={
-              fieldValue(confirmState, "currentBid") ??
-              (parsed.currentBidCents !== null ? formatMoneyInput(parsed.currentBidCents) : "")
-            }
+            defaultValue={defaultVal("currentBid")}
             error={fieldError(confirmState, "currentBid")}
           />
           <CurrencyInput
             name="fipeValue"
             label="Valor FIPE"
-            defaultValue={fieldValue(confirmState, "fipeValue") ?? (fipe ? formatMoneyInput(fipe.value) : "")}
+            defaultValue={defaultVal("fipeValue")}
             error={fieldError(confirmState, "fipeValue")}
           />
           <Input
@@ -272,25 +239,19 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
             label="Comissão (%)"
             placeholder="5"
             className="tabular-nums"
-            defaultValue={
-              fieldValue(confirmState, "commissionRateBps") ??
-              (parsed.commissionRateBps !== null ? formatBps(parsed.commissionRateBps).replace("%", "") : "5")
-            }
+            defaultValue={defaultVal("commissionRateBps")}
             error={fieldError(confirmState, "commissionRateBps")}
           />
           <CurrencyInput
             name="otherFees"
             label="Taxa administrativa / pátio"
-            defaultValue={
-              fieldValue(confirmState, "otherFees") ??
-              (parsed.otherFeesCents !== null ? formatMoneyInput(parsed.otherFeesCents) : "")
-            }
+            defaultValue={defaultVal("otherFees")}
             error={fieldError(confirmState, "otherFees")}
           />
           <Input
             name="city"
             label="Cidade do pátio"
-            defaultValue={fieldValue(confirmState, "city") ?? parsed.city ?? ""}
+            defaultValue={defaultVal("city")}
             error={fieldError(confirmState, "city")}
           />
           <Input
@@ -298,14 +259,14 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
             label="UF"
             maxLength={2}
             className="uppercase"
-            defaultValue={fieldValue(confirmState, "state") ?? parsed.state ?? ""}
+            defaultValue={defaultVal("state")}
             error={fieldError(confirmState, "state")}
           />
           <Input
             name="lotUrl"
             label="Link do lote"
             type="url"
-            defaultValue={fieldValue(confirmState, "lotUrl") ?? parsed.lotUrl ?? ""}
+            defaultValue={defaultVal("lotUrl")}
             error={fieldError(confirmState, "lotUrl")}
           />
         </div>
@@ -314,7 +275,7 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
           name="notes"
           label="Observações (placa, chassi e Renavam já removidos)"
           rows={3}
-          defaultValue={fieldValue(confirmState, "notes") ?? parsed.notes ?? ""}
+          defaultValue={defaultVal("notes")}
           error={fieldError(confirmState, "notes")}
         />
 
@@ -328,4 +289,76 @@ function ConfirmImportStep({ preview }: { preview: ImportPreviewResult }) {
       </form>
     </Section>
   );
+}
+
+function marketSummary(market: ImportPreviewResult["market"]) {
+  if (market?.kind === "comparables") {
+    return {
+      range: `${formatCompactBRL(market.low)} a ${formatCompactBRL(market.high)}`,
+      detail: `Mediana ${formatCompactBRL(market.median)} em ${market.n} vendas comparáveis`,
+    };
+  }
+  if (market?.kind === "market_ratio") {
+    return {
+      range: `${formatCompactBRL(market.low)} a ${formatCompactBRL(market.high)}`,
+      detail: `Mediana ${formatCompactBRL(market.median)} pela proporção da categoria (${market.n} vendas)`,
+    };
+  }
+  return {
+    range: "Sem base suficiente",
+    detail: "O rascunho nascerá com suas premissas padrão.",
+  };
+}
+
+function ImportReferenceCards({
+  fipe,
+  market,
+}: {
+  fipe: ImportPreviewResult["fipe"];
+  market: ImportPreviewResult["market"];
+}) {
+  const summary = marketSummary(market);
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <Card variant="metric" className="grid gap-1 p-4">
+        <p className="text-caption text-muted">Tabela FIPE casada no banco</p>
+        <p className="text-heading-3 font-semibold text-foreground tabular-nums">
+          {fipe ? <Money value={fipe.value} /> : "Não encontrada automaticamente"}
+        </p>
+        <p className="text-caption text-muted">
+          {fipe
+            ? `${fipe.label} (${fipe.origin === "fipe_version" ? "versão exata" : "família aproximada"})`
+            : "Você pode preencher a FIPE manualmente abaixo ou no rascunho."}
+        </p>
+      </Card>
+
+      <Card variant="metric" className="grid gap-1 p-4">
+        <p className="text-caption text-muted">Faixa histórica no Mercado</p>
+        <p className="text-heading-3 font-semibold text-foreground tabular-nums">{summary.range}</p>
+        <p className="text-caption text-muted tabular-nums">{summary.detail}</p>
+      </Card>
+    </div>
+  );
+}
+
+function buildImportDefaults({ parsed, suggestedLotNumber, fipe }: ImportPreviewResult) {
+  return {
+    auctioneer: parsed.auctioneer,
+    auctionName: parsed.auctionName ?? `${parsed.auctioneer} (importado)`,
+    lotNumber: suggestedLotNumber,
+    brand: parsed.brand ?? "",
+    model: parsed.model ?? "",
+    vehicleVersion: parsed.vehicleVersion ?? "",
+    manufactureYear: parsed.manufactureYear?.toString() ?? "",
+    modelYear: parsed.modelYear?.toString() ?? "",
+    mileageKm: parsed.mileageKm?.toString() ?? "",
+    currentBid: parsed.currentBidCents !== null ? formatMoneyInput(parsed.currentBidCents) : "",
+    fipeValue: fipe ? formatMoneyInput(fipe.value) : "",
+    commissionRateBps: parsed.commissionRateBps !== null ? formatBps(parsed.commissionRateBps).replace("%", "") : "5",
+    otherFees: parsed.otherFeesCents !== null ? formatMoneyInput(parsed.otherFeesCents) : "",
+    city: parsed.city ?? "",
+    state: parsed.state ?? "",
+    lotUrl: parsed.lotUrl ?? "",
+    notes: parsed.notes ?? "",
+  };
 }
