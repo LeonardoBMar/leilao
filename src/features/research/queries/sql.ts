@@ -90,18 +90,24 @@ export function salesWhere(
   if (source && filters.source !== null) parts.push(sql`l.source_id = ${filters.source}`);
   if (mileage && filters.maxKm !== null) parts.push(sql`l.mileage_km <= ${filters.maxKm}`);
   if (filters.period !== null) parts.push(sql`l.ends_at >= ${periodStart(filters.period, new Date())}`);
-  if (filters.vehicle !== null) {
-    parts.push(sql`${VEHICLE_KEY} = ${`${filters.vehicle.brand}|${filters.vehicle.model}`}`);
-    if (filters.yearFrom !== null) parts.push(sql`l.model_year >= ${filters.yearFrom}`);
-    if (filters.yearTo !== null) parts.push(sql`l.model_year <= ${filters.yearTo}`);
-  }
-  if (ratio) {
-    parts.push(
-      sql`l.market_value_cents > 0`,
-      sql`${RATIO} BETWEEN ${RATIO_BOUNDS.min}::float8 AND ${RATIO_BOUNDS.max}::float8`,
-    );
-  }
+  parts.push(...vehicleWhereClauses(filters), ...ratioWhereClauses(ratio));
   return Prisma.join(parts, " AND ");
+}
+
+function vehicleWhereClauses(filters: ResearchFilters): Prisma.Sql[] {
+  if (filters.vehicle === null) return [];
+  const clauses = [sql`${VEHICLE_KEY} = ${`${filters.vehicle.brand}|${filters.vehicle.model}`}`];
+  if (filters.yearFrom !== null) clauses.push(sql`l.model_year >= ${filters.yearFrom}`);
+  if (filters.yearTo !== null) clauses.push(sql`l.model_year <= ${filters.yearTo}`);
+  return clauses;
+}
+
+function ratioWhereClauses(ratio: boolean): Prisma.Sql[] {
+  if (!ratio) return [];
+  return [
+    sql`l.market_value_cents > 0`,
+    sql`${RATIO} BETWEEN ${RATIO_BOUNDS.min}::float8 AND ${RATIO_BOUNDS.max}::float8`,
+  ];
 }
 
 /** Contagem e percentis (interpolação linear, a mesma de `percentile` no domínio). */
