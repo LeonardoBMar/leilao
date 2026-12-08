@@ -223,38 +223,16 @@ export function buildDetranListing(raw: DetranRaw, now: Date): ListingInput {
   const { lotId, auction, card, page, live } = raw;
   const field = (name: string) => page?.fields[name] ?? null;
   const vehicleText = field("MARCA/MODELO") ?? card?.vehicle ?? null;
-  const { brand, model } = splitDetranVehicle(vehicleText);
-  const modelYear = toYear(field("ANO DO MODELO")) ?? card?.year ?? null;
   const conditionText = field("CONDICAO") ?? card?.condition ?? null;
   const initialValue = money(field("VALOR INICIAL")) ?? money(card?.value);
-  const status = mapStatus(live, now);
-  const currentBid = live.hasWinner ? money(live.value) : null;
-  const photos = page?.photos.length ? page.photos : card?.photo ? [card.photo] : [];
 
   return {
     externalId: detranExternalId(auction.id, lotId),
     url: detranLotUrl(lotId),
     lotNumber: card?.lotNumber ?? null,
     title: titleOf(vehicleText, card?.lotNumber ?? null),
-    vehicle: {
-      brand,
-      model,
-      fipeCode: null,
-      fipeName: null,
-      modelYear,
-      manufactureYear: toYear(field("ANO DE FABRICACAO")),
-      mileageKm: null,
-      fuel: field("COMBUSTIVEL"),
-      color: field("COR"),
-      category: categoryOfVehicle(brand, model),
-      recoveryType: null,
-      hasKey: null,
-    },
-    auction: {
-      externalId: auction.id,
-      name: auction.number === null ? null : `Leilão ${auction.number}${auction.city ? ` - ${auction.city}` : ""}`,
-      startsAt: null,
-    },
+    vehicle: buildDetranVehicle(vehicleText, field, card?.year ?? null),
+    auction: buildDetranAuction(auction),
     sellerName: "DETRAN/MG",
     description: conditionText === null ? null : `Condição: ${conditionText}`,
     condition: conditionOf(conditionText),
@@ -262,9 +240,9 @@ export function buildDetranListing(raw: DetranRaw, now: Date): ListingInput {
     // O fim observado do lote vale mais que o do leilão: os lotes encerram em sequência.
     endsAt: parseIsoDate(live.endsAt ?? auction.closesAt ?? null),
     location: { yardName: auction.yard, city: auction.city, state: auction.city === null ? null : "MG", address: null },
-    status,
+    status: mapStatus(live, now),
     sourceStatus: live.status,
-    currentBid,
+    currentBid: live.hasWinner ? money(live.value) : null,
     minimumBid: initialValue,
     bidCount: null,
     marketValue: null,
@@ -277,9 +255,44 @@ export function buildDetranListing(raw: DetranRaw, now: Date): ListingInput {
       inspectionFee: null,
       otherFees: null,
     },
-    photoUrls: filterOriginUrls(photos, `${DETRAN_MG_IMAGE_ORIGIN}/`),
+    photoUrls: detranPhotosOf(page, card),
     raw,
   };
+}
+
+function buildDetranVehicle(
+  vehicleText: string | null,
+  field: (name: string) => string | null,
+  cardYear: number | null,
+): ListingInput["vehicle"] {
+  const { brand, model } = splitDetranVehicle(vehicleText);
+  return {
+    brand,
+    model,
+    fipeCode: null,
+    fipeName: null,
+    modelYear: toYear(field("ANO DO MODELO")) ?? cardYear,
+    manufactureYear: toYear(field("ANO DE FABRICACAO")),
+    mileageKm: null,
+    fuel: field("COMBUSTIVEL"),
+    color: field("COR"),
+    category: categoryOfVehicle(brand, model),
+    recoveryType: null,
+    hasKey: null,
+  };
+}
+
+function buildDetranAuction(auction: DetranAuction): ListingInput["auction"] {
+  return {
+    externalId: auction.id,
+    name: auction.number === null ? null : `Leilão ${auction.number}${auction.city ? ` - ${auction.city}` : ""}`,
+    startsAt: null,
+  };
+}
+
+function detranPhotosOf(page: DetranPage | null, card: DetranCard | null): string[] {
+  const photos = page?.photos.length ? page.photos : card?.photo ? [card.photo] : [];
+  return filterOriginUrls(photos, `${DETRAN_MG_IMAGE_ORIGIN}/`);
 }
 
 export function detranDetailsFromRaw(raw: unknown, now: Date): ListingDetails | null {
