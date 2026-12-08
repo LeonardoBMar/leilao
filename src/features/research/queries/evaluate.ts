@@ -271,31 +271,43 @@ export const lotTargetSelect = {
   },
 } satisfies Prisma.LotSelect;
 
+const positiveCents = (value: number | null | undefined) => (value != null && value > 0 ? cents(value) : null);
+
 export function toLotTarget(lot: Prisma.LotGetPayload<{ select: typeof lotTargetSelect }>): LotTarget {
   const { listing } = lot;
-  const currentBidCents = lot.currentBidCents ?? listing?.currentBidCents ?? null;
   const latestAnalysis = lot.analyses[0];
-  const maxBidCents = latestAnalysis?.isViable ? latestAnalysis.maxBidCents : null;
   return {
     id: lot.id,
     label: `Lote ${lot.lotNumber} · ${lot.brand} ${lot.model} ${lot.modelYear}`,
     endsAt: listing?.status === "open" ? listing.endsAt : null,
-    currentBid: currentBidCents !== null && currentBidCents > 0 ? cents(currentBidCents) : null,
-    maxBid: maxBidCents !== null && maxBidCents > 0 ? cents(maxBidCents) : null,
-    target: {
-      brand: lot.brand,
-      model: lot.model,
-      modelYear: lot.modelYear,
-      mileageKm: lot.mileageKm ?? listing?.mileageKm ?? null,
-      category: listing?.category ?? null,
-      damageLevel: listing?.damageLevel ?? null,
-      fipeCode: listing === null ? null : (listing.fipeCode ?? listing.marketValueFipeCode),
-      origin: listing?.vehicleOrigin ?? null,
-      marketValue:
-        listing?.marketValueCents === null || listing?.marketValueCents === undefined
-          ? null
-          : cents(listing.marketValueCents),
-    },
+    currentBid: positiveCents(lot.currentBidCents ?? listing?.currentBidCents),
+    maxBid: positiveCents(latestAnalysis?.isViable ? latestAnalysis.maxBidCents : null),
+    target: buildEstimateTarget(lot),
+  };
+}
+
+function buildEstimateTarget(lot: Prisma.LotGetPayload<{ select: typeof lotTargetSelect }>): EstimateTarget {
+  const { listing } = lot;
+  const base = { brand: lot.brand, model: lot.model, modelYear: lot.modelYear };
+  if (listing === null) {
+    return {
+      ...base,
+      mileageKm: lot.mileageKm,
+      category: null,
+      damageLevel: null,
+      fipeCode: null,
+      origin: null,
+      marketValue: null,
+    };
+  }
+  return {
+    ...base,
+    mileageKm: lot.mileageKm ?? listing.mileageKm,
+    category: listing.category,
+    damageLevel: listing.damageLevel,
+    fipeCode: listing.fipeCode ?? listing.marketValueFipeCode,
+    origin: listing.vehicleOrigin,
+    marketValue: listing.marketValueCents === null ? null : cents(listing.marketValueCents),
   };
 }
 
