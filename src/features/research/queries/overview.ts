@@ -65,6 +65,16 @@ export async function getResearchFacets(filters: ResearchFilters): Promise<Resea
   return loadResearchFacets(cacheKeyFilters(filters));
 }
 
+type FacetRow = {
+  level: string;
+  category: string | null;
+  state: string | null;
+  source_id: string;
+  within_km: boolean;
+  n: number;
+  known: number;
+};
+
 async function loadResearchFacets(filters: ResearchFilters): Promise<ResearchFacets> {
   "use cache";
   cacheLife("catalog");
@@ -108,49 +118,10 @@ async function loadResearchFacets(filters: ResearchFilters): Promise<ResearchFac
     ),
   ]);
 
-  const targetCategory = CATEGORY_OF_KEY[filters.category];
-  const targetLevel = DAMAGE_OF_CONDITION[filters.condition] ?? "unclassified";
-  const levelCounts = new Map<string, number>();
-  const categoryCounts = new Map<string, number>();
-  const stateCounts: Partial<Record<StateCode, number>> = {};
-  const sourceCounts = new Map<string, number>();
-  let mileageTotal = 0;
-  let mileageKnown = 0;
-
-  for (const row of facetRows) {
-    const matchCategory = row.category === targetCategory;
-    const matchCondition = row.level === targetLevel;
-    const matchState = filters.state === null || row.state === filters.state;
-    const matchSource = filters.source === null || row.source_id === filters.source;
-    const matchKm = filters.maxKm === null || row.within_km;
-
-    if (matchCategory && matchState && matchSource && matchKm) {
-      levelCounts.set(row.level, (levelCounts.get(row.level) ?? 0) + row.n);
-    }
-    if (matchCondition && matchState && matchSource && matchKm && row.category !== null) {
-      categoryCounts.set(row.category, (categoryCounts.get(row.category) ?? 0) + row.n);
-    }
-    if (matchCategory && matchCondition && matchSource && matchKm && row.state !== null && isStateCode(row.state)) {
-      stateCounts[row.state] = (stateCounts[row.state] ?? 0) + row.n;
-    }
-    if (matchCategory && matchCondition && matchState && matchKm) {
-      sourceCounts.set(row.source_id, (sourceCounts.get(row.source_id) ?? 0) + row.n);
-    }
-    if (matchCategory && matchCondition && matchState && matchSource) {
-      mileageTotal += row.n;
-      mileageKnown += row.known;
-    }
-  }
-
+  const counts = aggregateFacetRows(facetRows, filters);
   const byCondition = (condition: ResearchCondition) =>
-    levelCounts.get(DAMAGE_OF_CONDITION[condition] ?? "unclassified") ?? 0;
-  const ofCategory = (category: ResearchCategory) => categoryCounts.get(CATEGORY_OF_KEY[category]) ?? 0;
-  const sources = sourceRows
-    .flatMap(({ id, name }) => {
-      const sales = sourceCounts.get(id) ?? 0;
-      return sales > 0 ? [{ id, name, sales }] : [];
-    })
-    .toSorted((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
+    counts.levelCounts.get(DAMAGE_OF_CONDITION[condition] ?? "unclassified") ?? 0;
+  const ofCategory = (category: ResearchCategory) => counts.categoryCounts.get(CATEGORY_OF_KEY[category]) ?? 0;
 
   return {
     conditions: {
@@ -166,16 +137,82 @@ async function loadResearchFacets(filters: ResearchFilters): Promise<ResearchFac
       utilitarios: ofCategory("utilitarios"),
       sucatas: ofCategory("sucatas"),
     },
-    states: stateCounts,
-    sources,
-    mileage: { total: mileageTotal, known: mileageKnown },
+    states: counts.stateCounts,
+    sources: formatFacetSources(sourceRows, counts.sourceCounts),
+    mileage: counts.mileage,
     years: byYear.map(({ year, n }) => ({ year, sales: n })),
-    models: models.flatMap(({ key, n }) => {
-      const [brand = "", model = ""] = key.split("|");
-      return brand && model ? [{ brand, model, label: vehicleLabel({ brand, model }), sales: n }] : [];
-    }),
+    models: formatModelOptions(models),
     periods: availablePeriods(since, new Date()),
   };
+}
+
+const incrementCount = (counts: Map<string, number>, key: string, delta: number) => {
+  counts.set(key, (counts.get(key) ?? 0) + delta);
+};
+
+function rowMatchFlags(row: FacetRow, filters: ResearchFilters, targetCategory: string, targetLevel: string) {
+  return {
+    category: row.category === targetCategory,
+    condition: row.level === targetLevel,
+    state: filters.state === null || row.state === filters.state,
+    source: filters.source === null || row.source_id === filters.source,
+    km: filters.maxKm === null || row.within_km,
+  };
+}
+
+function aggregateFacetRows(facetRows: readonly FacetRow[], filters: ResearchFilters) {
+  const targetCategory = CATEGORY_OF_KEY[filters.category];
+  const targetLevel = DAMAGE_OF_CONDITION[filters.condition] ?? "unclassified";
+  const levelCounts = new Map<string, number>();
+  const categoryCounts = new Map<string, number>();
+  const stateCounts: Partial<Record<StateCode, number>> = {};
+  const sourceCounts = new Map<string, number>();
+  let total = 0;
+  let known = 0;
+
+  for (const row of facetRows) {
+    const flags = rowMatchFlags(row, filters, targetCategory, targetLevel);
+    const misses =
+      Number(!flags.category) +
+      Number(!flags.condition) +
+      Number(!flags.state) +
+      Number(!flags.source) +
+      Number(!flags.km);
+    if (misses > 1) continue;
+
+    const allOtherMatch = (matched: boolean) => misses === 0 || !matched;
+    if (allOtherMatch(flags.condition)) incrementCount(levelCounts, row.level, row.n);
+    if (allOtherMatch(flags.category) && row.category !== null) incrementCount(categoryCounts, row.category, row.n);
+    if (allOtherMatch(flags.state) && row.state !== null && isStateCode(row.state)) {
+      stateCounts[row.state] = (stateCounts[row.state] ?? 0) + row.n;
+    }
+    if (allOtherMatch(flags.source)) incrementCount(sourceCounts, row.source_id, row.n);
+    if (allOtherMatch(flags.km)) {
+      total += row.n;
+      known += row.known;
+    }
+  }
+
+  return { levelCounts, categoryCounts, stateCounts, sourceCounts, mileage: { total, known } };
+}
+
+function formatFacetSources(
+  sourceRows: readonly { id: string; name: string }[],
+  sourceCounts: ReadonlyMap<string, number>,
+): ResearchFacets["sources"] {
+  return sourceRows
+    .flatMap(({ id, name }) => {
+      const sales = sourceCounts.get(id) ?? 0;
+      return sales > 0 ? [{ id, name, sales }] : [];
+    })
+    .toSorted((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
+}
+
+function formatModelOptions(models: readonly { key: string; n: number }[]): ResearchFacets["models"] {
+  return models.flatMap(({ key, n }) => {
+    const [brand = "", model = ""] = key.split("|");
+    return brand && model ? [{ brand, model, label: vehicleLabel({ brand, model }), sales: n }] : [];
+  });
 }
 
 /** Vendas do filtro que ficam fora dos gráficos em %, por motivo. */
