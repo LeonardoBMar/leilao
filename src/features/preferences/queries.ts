@@ -30,6 +30,33 @@ const EMPTY_RAW: RawUserPreferences = {
   updatedAt: null,
 };
 
+const preferenceSelect = {
+  buyerProfile: true,
+  municipalityIbgeCode: true,
+  radiusKm: true,
+  desiredMarginRateBps: true,
+  riskReserveRateBps: true,
+  documentationCost: true,
+  towBase: true,
+  towPerKm: true,
+  towUnknownDistance: true,
+  saleDiscountNoneBps: true,
+  saleDiscountSmallBps: true,
+  saleDiscountMediumBps: true,
+  saleDiscountLargeBps: true,
+  onboardingCompletedAt: true,
+  updatedAt: true,
+  municipality: {
+    select: {
+      ibgeCode: true,
+      name: true,
+      state: true,
+      latitude: true,
+      longitude: true,
+    },
+  },
+} as const;
+
 /**
  * Preferências persistidas do usuário autenticado, memorizadas por requisição (`React.cache`).
  * Qualquer campo ausente cai com segurança para `DEFAULT_REGION` e `DEFAULT_COSTS` / `SALE_DISCOUNT_BPS`.
@@ -38,32 +65,7 @@ export const getUserPreferences = cache(async (): Promise<UserPreferences> => {
   const user = await requireUser();
   const row = await db.userPreference.findUnique({
     where: { ownerId: user.id },
-    select: {
-      buyerProfile: true,
-      municipalityIbgeCode: true,
-      radiusKm: true,
-      desiredMarginRateBps: true,
-      riskReserveRateBps: true,
-      documentationCost: true,
-      towBase: true,
-      towPerKm: true,
-      towUnknownDistance: true,
-      saleDiscountNoneBps: true,
-      saleDiscountSmallBps: true,
-      saleDiscountMediumBps: true,
-      saleDiscountLargeBps: true,
-      onboardingCompletedAt: true,
-      updatedAt: true,
-      municipality: {
-        select: {
-          ibgeCode: true,
-          name: true,
-          state: true,
-          latitude: true,
-          longitude: true,
-        },
-      },
-    },
+    select: preferenceSelect,
   });
 
   if (!row) {
@@ -76,25 +78,58 @@ export const getUserPreferences = cache(async (): Promise<UserPreferences> => {
     };
   }
 
-  const raw: RawUserPreferences = {
+  const raw = toRawPreferences(row);
+  return {
+    region: resolveRegion({ municipality: row.municipality, radiusKm: row.radiusKm }),
+    costOverrides: toCostOverrides(raw),
+    raw,
+    hasOverrides: hasAnyOverride(raw),
+    onboardingCompletedAt: row.onboardingCompletedAt,
+  };
+});
+
+type PreferenceRow = {
+  buyerProfile: RawUserPreferences["buyerProfile"];
+  radiusKm: number | null;
+  desiredMarginRateBps: number | null;
+  riskReserveRateBps: number | null;
+  documentationCost: number | null;
+  towBase: number | null;
+  towPerKm: number | null;
+  towUnknownDistance: number | null;
+  saleDiscountNoneBps: number | null;
+  saleDiscountSmallBps: number | null;
+  saleDiscountMediumBps: number | null;
+  saleDiscountLargeBps: number | null;
+  updatedAt: Date;
+  municipality: { ibgeCode: number; name: string; state: string; latitude: number; longitude: number } | null;
+};
+
+const toBps = (value: number | null) => (value === null ? null : bps(value));
+const toCents = (value: number | null) => (value === null ? null : cents(value));
+
+function toRawPreferences(row: PreferenceRow): RawUserPreferences {
+  return {
     buyerProfile: row.buyerProfile,
     municipalityIbgeCode: row.municipality?.ibgeCode ?? null,
     municipalityLabel: row.municipality ? `${row.municipality.name}/${row.municipality.state}` : null,
     radiusKm: row.radiusKm,
-    desiredMarginRateBps: row.desiredMarginRateBps === null ? null : bps(row.desiredMarginRateBps),
-    riskReserveRateBps: row.riskReserveRateBps === null ? null : bps(row.riskReserveRateBps),
-    documentationCost: row.documentationCost === null ? null : cents(row.documentationCost),
-    towBase: row.towBase === null ? null : cents(row.towBase),
-    towPerKm: row.towPerKm === null ? null : cents(row.towPerKm),
-    towUnknownDistance: row.towUnknownDistance === null ? null : cents(row.towUnknownDistance),
-    saleDiscountNoneBps: row.saleDiscountNoneBps === null ? null : bps(row.saleDiscountNoneBps),
-    saleDiscountSmallBps: row.saleDiscountSmallBps === null ? null : bps(row.saleDiscountSmallBps),
-    saleDiscountMediumBps: row.saleDiscountMediumBps === null ? null : bps(row.saleDiscountMediumBps),
-    saleDiscountLargeBps: row.saleDiscountLargeBps === null ? null : bps(row.saleDiscountLargeBps),
+    desiredMarginRateBps: toBps(row.desiredMarginRateBps),
+    riskReserveRateBps: toBps(row.riskReserveRateBps),
+    documentationCost: toCents(row.documentationCost),
+    towBase: toCents(row.towBase),
+    towPerKm: toCents(row.towPerKm),
+    towUnknownDistance: toCents(row.towUnknownDistance),
+    saleDiscountNoneBps: toBps(row.saleDiscountNoneBps),
+    saleDiscountSmallBps: toBps(row.saleDiscountSmallBps),
+    saleDiscountMediumBps: toBps(row.saleDiscountMediumBps),
+    saleDiscountLargeBps: toBps(row.saleDiscountLargeBps),
     updatedAt: row.updatedAt,
   };
+}
 
-  const costOverrides: UserDefaultOverrides = {
+function toCostOverrides(raw: RawUserPreferences): UserDefaultOverrides {
+  return {
     buyerProfile: raw.buyerProfile,
     desiredMarginRateBps: raw.desiredMarginRateBps,
     riskReserveRateBps: raw.riskReserveRateBps,
@@ -107,30 +142,25 @@ export const getUserPreferences = cache(async (): Promise<UserPreferences> => {
     saleDiscountMediumBps: raw.saleDiscountMediumBps,
     saleDiscountLargeBps: raw.saleDiscountLargeBps,
   };
+}
 
-  const hasOverrides =
-    (raw.buyerProfile !== null && raw.buyerProfile !== DEFAULT_BUYER_PROFILE) ||
-    raw.municipalityIbgeCode !== null ||
-    raw.radiusKm !== null ||
-    raw.desiredMarginRateBps !== null ||
-    raw.riskReserveRateBps !== null ||
-    raw.documentationCost !== null ||
-    raw.towBase !== null ||
-    raw.towPerKm !== null ||
-    raw.towUnknownDistance !== null ||
-    raw.saleDiscountNoneBps !== null ||
-    raw.saleDiscountSmallBps !== null ||
-    raw.saleDiscountMediumBps !== null ||
-    raw.saleDiscountLargeBps !== null;
-
-  return {
-    region: resolveRegion({ municipality: row.municipality, radiusKm: row.radiusKm }),
-    costOverrides,
-    raw,
-    hasOverrides,
-    onboardingCompletedAt: row.onboardingCompletedAt,
-  };
-});
+function hasAnyOverride(raw: RawUserPreferences): boolean {
+  if (raw.buyerProfile !== null && raw.buyerProfile !== DEFAULT_BUYER_PROFILE) return true;
+  return [
+    raw.municipalityIbgeCode,
+    raw.radiusKm,
+    raw.desiredMarginRateBps,
+    raw.riskReserveRateBps,
+    raw.documentationCost,
+    raw.towBase,
+    raw.towPerKm,
+    raw.towUnknownDistance,
+    raw.saleDiscountNoneBps,
+    raw.saleDiscountSmallBps,
+    raw.saleDiscountMediumBps,
+    raw.saleDiscountLargeBps,
+  ].some((value) => value !== null);
+}
 
 /** Busca municípios IBGE por nome (sem acento) e opcionalmente UF (ex.: "Campinas/SP" ou "Campinas"). */
 export async function searchMunicipalities(query: string): Promise<MunicipalityOption[]> {
