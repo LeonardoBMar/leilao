@@ -141,6 +141,26 @@ export function plannedBreakdownFromFixedAnalysis(
 
 /** Calcula o resultado financeiro realizado e o desvio frente à análise fixada de um lote arrematado. */
 export function calculateRealizedPnl(input: RealizedPnlInput): RealizedPnl {
+  const { actualByCategory, totalExpenses } = summarizeActualExpenses(input.expenses);
+  const totalInvested = cents(input.finalBid + totalExpenses);
+  const byCategory = buildCategoryVariances(actualByCategory, input.planned);
+  const planned = buildPlannedComparison(input.planned, input.finalBid, totalInvested);
+  const returns = buildReturnAndCycleMetrics(input, totalInvested);
+
+  return {
+    finalBid: input.finalBid,
+    totalExpenses,
+    totalInvested,
+    ...planned,
+    byCategory,
+    ...returns,
+  };
+}
+
+function summarizeActualExpenses(expenses: readonly ExpenseEntry[]): {
+  actualByCategory: Record<ExpenseCategory, number>;
+  totalExpenses: Cents;
+} {
   const actualByCategory: Record<ExpenseCategory, number> = {
     auction_commission: 0,
     auction_fees: 0,
@@ -154,45 +174,56 @@ export function calculateRealizedPnl(input: RealizedPnlInput): RealizedPnl {
     tax: 0,
     other: 0,
   };
-
-  for (const expense of input.expenses) {
+  for (const expense of expenses) {
     actualByCategory[expense.category] += expense.amount;
   }
-
   const totalExpenses = sumCents(Object.values(actualByCategory).map((value) => cents(value)));
-  const totalInvested = cents(input.finalBid + totalExpenses);
+  return { actualByCategory, totalExpenses };
+}
 
+function buildCategoryVariances(
+  actualByCategory: Record<ExpenseCategory, number>,
+  plannedBreakdown: PlannedCostBreakdown | null,
+): CategoryVariance[] {
   const byCategory: CategoryVariance[] = [];
   for (const category of EXPENSE_CATEGORIES) {
     const actual = cents(actualByCategory[category]);
-    const planned = input.planned ? input.planned.byCategory[category] : null;
+    const planned = plannedBreakdown ? plannedBreakdown.byCategory[category] : null;
     if (actual === 0 && (planned === null || planned === 0)) continue;
     const variance = planned === null ? null : cents(actual - planned);
     const varianceRatio = planned !== null && planned > 0 && variance !== null ? variance / planned : null;
     byCategory.push({ category, planned, actual, variance, varianceRatio });
   }
+  return byCategory;
+}
 
-  const plannedExpensesSum = input.planned
-    ? sumCents(EXPENSE_CATEGORIES.map((category) => input.planned?.byCategory[category] ?? cents(0)))
-    : null;
-  const plannedTotalWithoutReserve = plannedExpensesSum === null ? null : cents(input.finalBid + plannedExpensesSum);
-  const plannedTotalWithReserve =
-    plannedTotalWithoutReserve === null || input.planned === null
-      ? null
-      : cents(plannedTotalWithoutReserve + input.planned.riskReserve);
-  const costVariance = plannedTotalWithoutReserve === null ? null : cents(totalInvested - plannedTotalWithoutReserve);
-  const expectedProfitAtBid =
-    input.planned === null || plannedTotalWithReserve === null
-      ? null
-      : cents(input.planned.expectedSalePrice - plannedTotalWithReserve);
+function buildPlannedComparison(planned: PlannedCostBreakdown | null, finalBid: Cents, totalInvested: Cents) {
+  if (planned === null) {
+    return {
+      plannedTotalWithoutReserve: null,
+      plannedTotalWithReserve: null,
+      costVariance: null,
+      expectedProfitAtBid: null,
+    };
+  }
+  const plannedExpensesSum = sumCents(EXPENSE_CATEGORIES.map((category) => planned.byCategory[category]));
+  const plannedTotalWithoutReserve = cents(finalBid + plannedExpensesSum);
+  const plannedTotalWithReserve = cents(plannedTotalWithoutReserve + planned.riskReserve);
+  return {
+    plannedTotalWithoutReserve,
+    plannedTotalWithReserve,
+    costVariance: cents(totalInvested - plannedTotalWithoutReserve),
+    expectedProfitAtBid: cents(planned.expectedSalePrice - plannedTotalWithReserve),
+  };
+}
 
+function buildReturnAndCycleMetrics(input: RealizedPnlInput, totalInvested: Cents) {
   const realizedProfit = input.salePrice === null ? null : cents(input.salePrice - totalInvested);
   const realizedMarginRatio =
     realizedProfit !== null && input.salePrice !== null && input.salePrice > 0
       ? realizedProfit / input.salePrice
       : null;
   const realizedRoiRatio = realizedProfit !== null && totalInvested > 0 ? realizedProfit / totalInvested : null;
-
   const holdDays = diffDays(input.acquiredAt, input.soldAt ?? input.now);
   const prepDays = diffDays(input.acquiredAt, input.listedAt);
   const saleDays = diffDays(input.listedAt, input.soldAt);
@@ -200,24 +231,7 @@ export function calculateRealizedPnl(input: RealizedPnlInput): RealizedPnl {
     input.soldAt !== null && realizedRoiRatio !== null && holdDays !== null && holdDays > 0
       ? realizedRoiRatio * (30 / holdDays)
       : null;
-
-  return {
-    finalBid: input.finalBid,
-    totalExpenses,
-    totalInvested,
-    plannedTotalWithoutReserve,
-    plannedTotalWithReserve,
-    costVariance,
-    byCategory,
-    realizedProfit,
-    realizedMarginRatio,
-    realizedRoiRatio,
-    expectedProfitAtBid,
-    holdDays,
-    prepDays,
-    saleDays,
-    monthlyRoiRatio,
-  };
+  return { realizedProfit, realizedMarginRatio, realizedRoiRatio, holdDays, prepDays, saleDays, monthlyRoiRatio };
 }
 
 export type PortfolioLotInput = {
