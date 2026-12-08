@@ -17,7 +17,7 @@ test("adiciona um anúncio à análise, não duplica e leva ao lote acompanhado"
     .filter({ has: page.getByRole("button", { name: "Adicionar à análise" }) })
     .first();
   test.skip((await card.count()) === 0, "Catálogo sem anúncio disponível para adicionar.");
-  const sourceLink = await card.getByRole("link", { name: /^Ver lote/ }).getAttribute("href");
+  const sourceLink = await card.getByRole("link", { name: /\(abre em nova aba\)$/ }).getAttribute("href");
 
   const same = page.getByRole("article").filter({ has: page.locator(`a[href="${sourceLink}"]`) });
   await card.getByRole("button", { name: "Adicionar à análise" }).click();
@@ -25,7 +25,8 @@ test("adiciona um anúncio à análise, não duplica e leva ao lote acompanhado"
   // Continua no catálogo: o cartão passa a levar ao lote e o toast abre o rascunho.
   await expect(same.getByRole("link", { name: "Ver minha análise" })).toBeVisible();
   await expect(same.getByRole("button", { name: "Adicionar à análise" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Abrir análise" }).click();
+  // dispatchEvent: o badge de issues do overlay de dev (Next) cobre o toast no canto inferior direito.
+  await page.getByRole("button", { name: "Abrir análise" }).dispatchEvent("click");
   await expect(page).toHaveURL(/\/analise\/[0-9a-f-]+$/);
   await expect(page.getByRole("heading", { name: "Análise financeira v1", level: 1 })).toBeVisible();
   await expect(page.locator("textarea[name=notes]")).toHaveValue(/^Premissas padrão, pessimistas/);
@@ -44,7 +45,7 @@ test("adiciona um anúncio à análise, não duplica e leva ao lote acompanhado"
   await page.getByRole("button", { name: "Mais ações do lote" }).click();
   await page.getByRole("menuitem", { name: "Excluir" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Excluir definitivamente" }).click();
-  await expect(page).toHaveURL(/\/leiloes\/[0-9a-f-]+$/);
+  await expect(page).toHaveURL(/\/minhas-analises\/leiloes\/[0-9a-f-]+$/);
   // O leilão veio junto; sai também se ficou vazio (outro teste pode ter lote no mesmo leilão da fonte).
   const empty = page.getByText("Nenhum lote cadastrado");
   await expect(empty.or(page.getByRole("table"))).toBeVisible();
