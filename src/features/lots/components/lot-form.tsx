@@ -53,8 +53,6 @@ export function LotForm(props: LotFormProps) {
   const isFollowed =
     state.status === "error" ? fieldValue(state, "isFollowed") !== undefined : (lot?.isFollowed ?? true);
   const isEdit = lot !== undefined;
-  const extrasError = ["lotUrl", "startingBid", "notes"].some((field) => fieldError(state, field) !== undefined);
-  const hasExtras = Boolean(lot?.lotUrl || lot?.startingBid || lot?.notes);
 
   const fields = (
     <>
@@ -153,52 +151,11 @@ export function LotForm(props: LotFormProps) {
         </fieldset>
       )}
 
-      <details className="group" open={hasExtras || extrasError}>
-        <summary className="cursor-pointer text-label text-foreground-secondary hover:text-foreground">
-          Link, lance inicial e observações
-        </summary>
-        <fieldset className="mt-4 grid gap-4 md:grid-cols-2 md:gap-6">
-          <legend className="sr-only">Mais dados do lote</legend>
-          <Input
-            name="lotUrl"
-            type="url"
-            label="URL do lote"
-            placeholder="https://"
-            defaultValue={value("lotUrl", lot?.lotUrl)}
-            error={fieldError(state, "lotUrl")}
-          />
-          <CurrencyInput
-            name="startingBid"
-            label="Lance inicial"
-            defaultValue={value("startingBid", centsToInput(lot?.startingBid))}
-            error={fieldError(state, "startingBid")}
-          />
-          <Textarea
-            name="notes"
-            label="Observações"
-            rows={4}
-            maxLength={5_000}
-            containerClassName="md:col-span-2"
-            defaultValue={value("notes", lot?.notes)}
-            error={fieldError(state, "notes")}
-          />
-        </fieldset>
-      </details>
+      <LotExtrasDetails state={state} lot={lot} value={value} />
     </>
   );
 
-  const submit = (
-    <>
-      <Button type="submit" variant={isEdit ? "primary" : "secondary"} loading={pending} loadingLabel="Salvando…">
-        {submitLabel}
-      </Button>
-      {isEdit ? null : (
-        <Button type="submit" name="intent" value="analyze" loading={pending} loadingLabel="Salvando…">
-          Cadastrar e analisar
-        </Button>
-      )}
-    </>
-  );
+  const submit = <LotSubmitActions isEdit={isEdit} submitLabel={submitLabel} pending={pending} />;
 
   if (props.layout === "drawer") {
     return (
@@ -226,5 +183,75 @@ export function LotForm(props: LotFormProps) {
         {submit}
       </div>
     </form>
+  );
+}
+
+function LotExtrasDetails({
+  state,
+  lot,
+  value,
+}: {
+  state: ActionState;
+  lot?: LotDetail;
+  value: (field: string, saved?: string | number | null) => string | undefined;
+}) {
+  const extrasError = ["lotUrl", "startingBid", "notes"].some((field) => fieldError(state, field) !== undefined);
+  const hasExtras = Boolean(lot?.lotUrl || lot?.startingBid || lot?.notes);
+
+  return (
+    <details className="group" open={hasExtras || extrasError}>
+      <summary className="cursor-pointer text-label text-foreground-secondary hover:text-foreground">
+        Link, lance inicial e observações
+      </summary>
+      <fieldset className="mt-4 grid gap-4 md:grid-cols-2 md:gap-6">
+        <legend className="sr-only">Mais dados do lote</legend>
+        <Input
+          name="lotUrl"
+          type="url"
+          label="URL do lote"
+          placeholder="https://"
+          defaultValue={value("lotUrl", lot?.lotUrl)}
+          error={fieldError(state, "lotUrl")}
+        />
+        <CurrencyInput
+          name="startingBid"
+          label="Lance inicial"
+          defaultValue={value("startingBid", centsToInput(lot?.startingBid))}
+          error={fieldError(state, "startingBid")}
+        />
+        <Textarea
+          name="notes"
+          label="Observações"
+          rows={4}
+          maxLength={5_000}
+          containerClassName="md:col-span-2"
+          defaultValue={value("notes", lot?.notes)}
+          error={fieldError(state, "notes")}
+        />
+      </fieldset>
+    </details>
+  );
+}
+
+function LotSubmitActions({
+  isEdit,
+  submitLabel,
+  pending,
+}: {
+  isEdit: boolean;
+  submitLabel: string;
+  pending: boolean;
+}) {
+  return (
+    <>
+      <Button type="submit" variant={isEdit ? "primary" : "secondary"} loading={pending} loadingLabel="Salvando…">
+        {submitLabel}
+      </Button>
+      {isEdit ? null : (
+        <Button type="submit" name="intent" value="analyze" loading={pending} loadingLabel="Salvando…">
+          Cadastrar e analisar
+        </Button>
+      )}
+    </>
   );
 }
