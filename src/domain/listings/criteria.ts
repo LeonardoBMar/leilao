@@ -209,45 +209,46 @@ export function matchesFuels(fuels: FacetCriteria["fuels"], listing: Pick<FacetL
   return fuel !== null && fuels.includes(fuel);
 }
 
-/** O anúncio aberto atende a todos os critérios? Mesma regra da busca em "Leilões". */
-export function matchesCriteria(criteria: ListingCriteria, listing: MatchableListing, now: Date): boolean {
-  if (!isOpenAt(listing, now)) return false;
-  if (!matchesSearch(criteria.search, listing)) return false;
+function matchesNumericRange(value: number | null, min: number | null, max: number | null): boolean {
+  if (min !== null && (value === null || value < min)) return false;
+  if (max !== null && (value === null || value > max)) return false;
+  return true;
+}
 
-  if (criteria.yearFrom !== null && (listing.modelYear === null || listing.modelYear < criteria.yearFrom)) return false;
-  if (criteria.yearTo !== null && (listing.modelYear === null || listing.modelYear > criteria.yearTo)) return false;
-
+function matchesPriceBounds(criteria: ListingCriteria, listing: MatchableListing): boolean {
   const price = priceOf(listing);
-  if (criteria.minPrice !== null && (price === null || price < criteria.minPrice)) return false;
-  if (criteria.maxPrice !== null && (price === null || price > criteria.maxPrice)) return false;
-  if (criteria.maxMarketPct !== null) {
-    const ratio = marketRatioBps(price, listing.marketValue);
-    if (ratio === null || ratio > criteria.maxMarketPct * 100) return false;
-  }
-  if (criteria.maxMileageKm !== null && (listing.mileageKm === null || listing.mileageKm > criteria.maxMileageKm)) {
-    return false;
-  }
+  if (!matchesNumericRange(price, criteria.minPrice, criteria.maxPrice)) return false;
+  if (criteria.maxMarketPct === null) return true;
+  const ratio = marketRatioBps(price, listing.marketValue);
+  return ratio !== null && ratio <= criteria.maxMarketPct * 100;
+}
 
-  if (criteria.radiusKm !== null && (listing.distanceKm === null || listing.distanceKm > criteria.radiusKm)) {
-    return false;
-  }
-
-  if (!matchesCategories(criteria.categories, listing)) return false;
-  if (!matchesSources(criteria.sources, listing)) return false;
-  if (!matchesOrigins(criteria.origins, listing)) return false;
-  if (!matchesFuels(criteria.fuels, listing)) return false;
+function matchesConditionFilters(criteria: ListingCriteria, listing: MatchableListing): boolean {
   if (criteria.keyOnly && listing.hasKey !== true) return false;
-
   const rule = CONDITION_RULES[criteria.condition];
   if (rule !== null) {
     const levels: readonly DamageLevel[] = rule.levels;
     const accepted = listing.damageLevel === null ? rule.unclassified : levels.includes(listing.damageLevel);
     if (!accepted) return false;
   }
-
   return criteria.hide.every((key) =>
     key === "laudo-reprovado" ? listing.inspection !== "rejected" : !listing.conditionFlags.includes(HIDE_FLAGS[key]),
   );
+}
+
+/** O anúncio aberto atende a todos os critérios? Mesma regra da busca em "Leilões". */
+export function matchesCriteria(criteria: ListingCriteria, listing: MatchableListing, now: Date): boolean {
+  if (!isOpenAt(listing, now)) return false;
+  if (!matchesSearch(criteria.search, listing)) return false;
+  if (!matchesNumericRange(listing.modelYear, criteria.yearFrom, criteria.yearTo)) return false;
+  if (!matchesPriceBounds(criteria, listing)) return false;
+  if (!matchesNumericRange(listing.mileageKm, null, criteria.maxMileageKm)) return false;
+  if (!matchesNumericRange(listing.distanceKm, null, criteria.radiusKm)) return false;
+  if (!matchesCategories(criteria.categories, listing)) return false;
+  if (!matchesSources(criteria.sources, listing)) return false;
+  if (!matchesOrigins(criteria.origins, listing)) return false;
+  if (!matchesFuels(criteria.fuels, listing)) return false;
+  return matchesConditionFilters(criteria, listing);
 }
 
 /** Maiúsculas, sem acento e só letras e números separados por espaço simples. */
