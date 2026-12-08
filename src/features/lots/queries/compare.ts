@@ -58,6 +58,9 @@ const compareLotSelect = {
   _count: { select: { results: true } },
 } satisfies Prisma.LotSelect;
 
+type CompareLotRow = Prisma.LotGetPayload<{ select: typeof compareLotSelect }>;
+type EstimateIndex = Awaited<ReturnType<typeof getRecentEstimateIndex>>;
+
 /**
  * Lotes para o comparador lado a lado (`/minhas-analises/comparar`, D-103).
  * Autentica o dono, preserva a ordem pedida até `MAX_COMPARE_LOTS` e omite silenciosamente IDs inexistentes ou alheios.
@@ -80,89 +83,107 @@ export async function getLotsForComparison(
   ]);
 
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const items: ComparableLotItem[] = [];
-
-  for (const id of uniqueIds) {
+  const items = uniqueIds.flatMap((id) => {
     const row = byId.get(id);
-    if (!row) continue;
-
-    const latestFixed = row.analyses.find((analysis) => analysis.status === "fixed");
-    const openDraft = row.analyses.find((analysis) => analysis.status === "draft");
-    const hasResult = row._count.results > 0;
-    const { listing } = row;
-    const listingMarketValue = toCents(listing?.marketValueCents ?? null);
-    const fixedFipeValue = toCents(latestFixed?.fipeValueCents ?? null);
-    const canEstimate =
-      !hasResult && (listing === null || isListingOpen(listing.status === "open", listing.endsAt, now));
-
-    const price = canEstimate
-      ? estimatePriceForLot(
-          {
-            brand: row.brand,
-            model: row.model,
-            modelYear: row.modelYear,
-            mileageKm: row.mileageKm ?? listing?.mileageKm ?? null,
-            category: listing?.category ?? null,
-            damageLevel: listing?.damageLevel ?? null,
-            fipeCode: listing?.fipeCode ?? listing?.marketValueFipeCode ?? null,
-            origin: listing?.vehicleOrigin ?? null,
-            marketValue: listingMarketValue ?? fixedFipeValue,
-          },
-          estimateIndex,
-        )
-      : null;
-
-    items.push({
-      id: row.id,
-      lotNumber: row.lotNumber,
-      brand: row.brand,
-      model: row.model,
-      vehicleVersion: row.vehicleVersion,
-      modelYear: row.modelYear,
-      manufactureYear: row.manufactureYear,
-      mileageKm: row.mileageKm ?? listing?.mileageKm ?? null,
-      isFollowed: row.isFollowed,
-      lotUrl: row.lotUrl,
-      auction: row.auction,
-      currentBid: toCents(row.currentBidCents),
-      currentBidObservedAt: row.currentBidObservedAt,
-      startingBid: toCents(row.startingBidCents),
-      fixedAnalysis:
-        latestFixed?.isViable != null && latestFixed.fixedAt
-          ? {
-              id: latestFixed.id,
-              version: latestFixed.version,
-              fixedAt: latestFixed.fixedAt,
-              isViable: latestFixed.isViable,
-              maxBid: toCents(latestFixed.maxBidCents),
-              totalAtMaxBid: toCents(latestFixed.totalAtMaxBidCents),
-              marginAtMaxBid: toCents(latestFixed.marginAtMaxBidCents),
-              expectedHoldDays: latestFixed.expectedHoldDays,
-              marketValue: toCents(latestFixed.marketValueCents),
-            }
-          : null,
-      openDraftId: openDraft?.id ?? null,
-      hasResult,
-      diligence: parseDiligenceChecklist(row.diligenceChecklist),
-      noticeCriticalCount: parseStoredNoticeAudit(row.noticeAudit)?.result.counts.critical ?? 0,
-      listing: listing
-        ? {
-            isOpen: listing.status === "open",
-            url: listing.url,
-            sourceName: listing.source.name,
-            endsAt: listing.endsAt,
-            damageLevel: listing.damageLevel,
-            conditionFlags: listing.conditionFlags,
-            inspectionResult: listing.inspectionResult,
-            origin: listing.vehicleOrigin,
-            marketValue: listingMarketValue,
-            marketValueOrigin: listing.marketValueOrigin,
-            marketValueRefMonth: listing.marketValueRefMonth,
-          }
-        : null,
-      price,
-    });
-  }
+    return row ? [mapComparableLot(row, estimateIndex, now)] : [];
+  });
 
   return { items, now };
+}
+
+function mapComparableLot(row: CompareLotRow, estimateIndex: EstimateIndex, now: Date): ComparableLotItem {
+  const latestFixed = row.analyses.find((analysis) => analysis.status === "fixed");
+  const openDraft = row.analyses.find((analysis) => analysis.status === "draft");
+  const hasResult = row._count.results > 0;
+  const { listing } = row;
+  const listingMarketValue = toCents(listing?.marketValueCents ?? null);
+  const fixedFipeValue = toCents(latestFixed?.fipeValueCents ?? null);
+
+  return {
+    id: row.id,
+    lotNumber: row.lotNumber,
+    brand: row.brand,
+    model: row.model,
+    vehicleVersion: row.vehicleVersion,
+    modelYear: row.modelYear,
+    manufactureYear: row.manufactureYear,
+    mileageKm: row.mileageKm ?? listing?.mileageKm ?? null,
+    isFollowed: row.isFollowed,
+    lotUrl: row.lotUrl,
+    auction: row.auction,
+    currentBid: toCents(row.currentBidCents),
+    currentBidObservedAt: row.currentBidObservedAt,
+    startingBid: toCents(row.startingBidCents),
+    fixedAnalysis: mapFixedAnalysis(latestFixed),
+    openDraftId: openDraft?.id ?? null,
+    hasResult,
+    diligence: parseDiligenceChecklist(row.diligenceChecklist),
+    noticeCriticalCount: parseStoredNoticeAudit(row.noticeAudit)?.result.counts.critical ?? 0,
+    listing: mapComparableListing(listing, listingMarketValue),
+    price: estimatePriceForComparableLot(row, hasResult, listingMarketValue ?? fixedFipeValue, estimateIndex, now),
+  };
+}
+
+function estimatePriceForComparableLot(
+  row: CompareLotRow,
+  hasResult: boolean,
+  marketValue: ReturnType<typeof toCents>,
+  estimateIndex: EstimateIndex,
+  now: Date,
+) {
+  const { listing } = row;
+  if (hasResult) return null;
+  if (listing !== null && !isListingOpen(listing.status === "open", listing.endsAt, now)) return null;
+
+  return estimatePriceForLot(
+    {
+      brand: row.brand,
+      model: row.model,
+      modelYear: row.modelYear,
+      mileageKm: row.mileageKm ?? listing?.mileageKm ?? null,
+      category: listing?.category ?? null,
+      damageLevel: listing?.damageLevel ?? null,
+      fipeCode: listing?.fipeCode ?? listing?.marketValueFipeCode ?? null,
+      origin: listing?.vehicleOrigin ?? null,
+      marketValue,
+    },
+    estimateIndex,
+  );
+}
+
+function mapFixedAnalysis(
+  latestFixed: CompareLotRow["analyses"][number] | undefined,
+): ComparableLotItem["fixedAnalysis"] {
+  if (!latestFixed || latestFixed.isViable === null || latestFixed.fixedAt === null) return null;
+  return {
+    id: latestFixed.id,
+    version: latestFixed.version,
+    fixedAt: latestFixed.fixedAt,
+    isViable: latestFixed.isViable,
+    maxBid: toCents(latestFixed.maxBidCents),
+    totalAtMaxBid: toCents(latestFixed.totalAtMaxBidCents),
+    marginAtMaxBid: toCents(latestFixed.marginAtMaxBidCents),
+    expectedHoldDays: latestFixed.expectedHoldDays,
+    marketValue: toCents(latestFixed.marketValueCents),
+  };
+}
+
+function mapComparableListing(
+  listing: CompareLotRow["listing"],
+  marketValue: ReturnType<typeof toCents>,
+): ComparableLotItem["listing"] {
+  if (!listing) return null;
+  return {
+    isOpen: listing.status === "open",
+    url: listing.url,
+    sourceName: listing.source.name,
+    endsAt: listing.endsAt,
+    damageLevel: listing.damageLevel,
+    conditionFlags: listing.conditionFlags,
+    inspectionResult: listing.inspectionResult,
+    origin: listing.vehicleOrigin,
+    marketValue,
+    marketValueOrigin: listing.marketValueOrigin,
+    marketValueRefMonth: listing.marketValueRefMonth,
+  };
 }
