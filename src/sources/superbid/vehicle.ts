@@ -149,6 +149,14 @@ type TitleParts = { salvage: boolean; heavy: boolean; brand: string | null; mode
  * Lote de vários itens ("LOTE COM 15 SCOOTERS…") fica sem marca e modelo.
  */
 export function parseSuperbidTitle(title: string): TitleParts {
+  const { head, salvage, heavy } = stripTitlePrefixes(title);
+  const base = { salvage, heavy, years: yearsOf(head) };
+  const vehicle = nonEmpty(head.split(/,|\(|\bANO\b|\b(?:19|20)\d{2}\b/)[0]);
+  if (vehicle === null || /^LOTE\b/.test(vehicle)) return { ...base, brand: null, model: null };
+  return { ...base, ...splitSuperbidVehicle(vehicle) };
+}
+
+function stripTitlePrefixes(title: string): { head: string; salvage: boolean; heavy: boolean } {
   let head = plainUpper(title).replace(/\s+/g, " ");
   const salvage = /\bSUCATA\b/.test(head);
   head = head.replace(/^SUCATA( DE| DO)?\s+/, "");
@@ -158,24 +166,25 @@ export function parseSuperbidTitle(title: string): TitleParts {
     type ||= TYPE_PREFIX.exec(head)?.[1] ?? "";
     head = LEADING_NOISE.reduce((text, noise) => text.replace(noise, ""), head.replace(TYPE_PREFIX, ""));
   }
-  const base = { salvage, heavy: HEAVY_TYPE.test(type), years: yearsOf(head) };
-  const vehicle = nonEmpty(head.split(/,|\(|\bANO\b|\b(?:19|20)\d{2}\b/)[0]);
-  if (vehicle === null || /^LOTE\b/.test(vehicle)) return { ...base, brand: null, model: null };
-  if (/^\S+\s*\//.test(vehicle)) return { ...base, ...splitDetranVehicle(vehicle.replace(/\s*\/\s*/, "/")) };
+  return { head, salvage, heavy: HEAVY_TYPE.test(type) };
+}
+
+function splitSuperbidVehicle(vehicle: string): { brand: string | null; model: string | null } {
+  if (/^\S+\s*\//.test(vehicle)) return splitDetranVehicle(vehicle.replace(/\s*\/\s*/, "/"));
   // "KOMBI - VW", "COURIER 1.6 L - FORD": o modelo antes, a marca depois.
   const brandLast = /^(.+?) - (\S+)$/.exec(vehicle);
   const [, before = "", after = ""] = brandLast ?? [];
   if (isKnownVehicleBrand(after) && !isKnownVehicleBrand(before.split(" ")[0] ?? "")) {
-    return { ...base, brand: after, model: nonEmpty(before) };
+    return { brand: after, model: nonEmpty(before) };
   }
   const dashed = /^(\S+(?: \S+)?) - (.+)$/.exec(vehicle);
-  if (dashed) return { ...base, brand: nonEmpty(dashed[1]), model: nonEmpty(dashed[2]) };
+  if (dashed) return { brand: nonEmpty(dashed[1]), model: nonEmpty(dashed[2]) };
   const twoWords = TWO_WORD_BRANDS.find((brand) => vehicle === brand || vehicle.startsWith(`${brand} `));
   const brand = twoWords ?? vehicle.split(" ")[0] ?? null;
   // "HONDA HONDA CR-V EXL": a marca repetida não faz parte do modelo.
   const model = vehicle.slice(brand?.length ?? 0).trim();
   const repeated = brand !== null && model.startsWith(`${brand} `) ? model.slice(brand.length) : model;
-  return { ...base, brand: nonEmpty(brand), model: nonEmpty(repeated) };
+  return { brand: nonEmpty(brand), model: nonEmpty(repeated) };
 }
 
 /** Marca, modelo e anos: campos da API, depois linhas rotuladas da descrição, depois o título. */
